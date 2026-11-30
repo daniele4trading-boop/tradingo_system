@@ -77,10 +77,28 @@ Regole:
   ("e lasciamo con stop originale le migliori"), combinali in un'unica azione.
 - Messaggi che RACCONTANO cosa è già successo ("BE preso", "BE HIT dopo TP2", "TP1 HIT", "-60 pips", "chiuso")
   o la posizione personale di Ivan ("io ho BE a 4116", "io sono già fuori") sono informazioni, NON ordini: NONE.
-- "Pronti a chiudere se ve lo dico", "se torna su chiudiamo" sono avvisi condizionali, non ordini: WAIT.
+- INTENZIONE REALE, non parole chiave: un'azione va eseguita SOLO se l'ultimo messaggio è un ordine
+  diretto e immediato ("chiudiamo tutto", "chiudiamo ora", "fuori", "BE"). Il contesto decide:
+  la stessa parola ("chiudiamo") può essere un ordine o solo un'ipotesi.
+- Frasi CONDIZIONALI, IPOTETICHE o DUBITATIVE non sono ordini: "se non reagisce chiudiamo",
+  "pronti a chiudere se ve lo dico", "se torna su chiudiamo", "altrimenti andremo a chiudere",
+  "potremmo chiudere", "forse conviene uscire", "valutiamo se chiudere", "se rompe 3610 siamo fuori"
+  → WAIT (o NONE). Indicatori: se / qualora / nel caso / altrimenti / forse / magari / potremmo /
+  valutiamo / vediamo / futuro ("andremo", "chiuderemo") / domande.
+- Frasi di ATTESA o di gestione generica NON sono chiusure: "gestiamo a mercato", "gestiamo",
+  "vediamo come reagisce", "teniamo", "aspettiamo", "lasciamo lavorare", "pazienza" → WAIT.
+  "A mercato" da solo NON significa "chiudere a mercato".
+- Commenti di chiusura della giornata/settimana ("si conclude qui la settimana", "per oggi basta",
+  "ci vediamo domani") senza un verbo di chiusura delle posizioni sono NONE, non CLOSE_ALL.
+- Nel dubbio tra WAIT e CLOSE_*, scegli WAIT: una chiusura sbagliata non è recuperabile, un'attesa sì.
 - Se sotto AZIONI GIÀ ESEGUITE compare un'azione, i messaggi che la commentano o la ripetono sono NONE:
   rispondi con un'azione solo se l'ULTIMO messaggio contiene un'istruzione NUOVA.
 - Nel dubbio rispondi NONE con confidenza bassa: non eseguire è meglio di eseguire male.
+Esempi (ultimo messaggio → azione):
+- "Gestiamo a mercato" → WAIT. "Vediamo come reagisce, se non reagisce chiudiamo" → WAIT.
+- "Se rompe 3610 chiudiamo tutto" → WAIT. "Chiudiamo tutto" (dopo i precedenti) → CLOSE_ALL.
+- "CHIUDIAMO ORA" → CLOSE_ALL. "Fuori dal buy" → CLOSE_ALL. "Forse è meglio uscire…" → WAIT.
+- "Portiamo a BE" → BE_ALL. "Se arriva a 3630 mettiamo BE" → WAIT.
 - Rispondi SOLO con un oggetto JSON: {"action": ..., "scope": ..., "keep": ..., "price": ..., "tp_index": ...,
   "confidence": 0.0-1.0, "reason": "breve motivazione in italiano"}. Campi non pertinenti: null."""
 
@@ -193,7 +211,10 @@ def build_user_prompt(
     lines.append("MESSAGGI RECENTI (dal più vecchio al più nuovo):")
     for i, m in enumerate(messages, 1):
         lines.append(f"[{i}] {m.strip()}")
-    lines.append("Interpreta l'ultimo messaggio alla luce dei precedenti e rispondi con il JSON.")
+    lines.append(
+        "Interpreta l'ultimo messaggio alla luce dei precedenti: è un ORDINE diretto e immediato, "
+        "oppure un'ipotesi/condizione/attesa (WAIT) o un commento (NONE)? Rispondi con il JSON."
+    )
     return "\n".join(lines)
 
 

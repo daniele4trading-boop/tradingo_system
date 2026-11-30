@@ -140,3 +140,21 @@ def test_after_close_all_buffer_is_mute_until_new_setup():
     buf.reset()
     buf.push(2000.0, 3, "Spostiamo SL a BE")
     assert buf.take_pending(2030.0)[1] == [3]
+
+
+def test_prompt_teaches_conditional_and_wait_phrases():
+    from ivan_interpreter import SYSTEM_PROMPT
+    for phrase in ("se non reagisce chiudiamo", "gestiamo a mercato",
+                   "vediamo come reagisce", "CONDIZIONALI"):
+        assert phrase in SYSTEM_PROMPT
+    prompt = build_user_prompt(["Gestiamo a mercato"], TRADE)
+    assert "ORDINE diretto" in prompt and "WAIT" in prompt
+
+
+def test_wait_from_hypothetical_message_produces_no_signal():
+    completer, _ = _fake({"action": "WAIT", "confidence": 0.9,
+                          "reason": "frase condizionale, nessun ordine"})
+    interp = IvanInterpreter(InterpreterConfig(enabled=True), completer)
+    res = interp.interpret(["Vediamo come reagisce", "Se non reagisce chiudiamo"], TRADE)
+    assert res.action == "WAIT"
+    assert interpretation_to_signal(res, CH, TRADE, "Se non reagisce chiudiamo") is None
