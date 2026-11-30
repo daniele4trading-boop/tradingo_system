@@ -77,8 +77,9 @@ Regole:
   ("e lasciamo con stop originale le migliori"), combinali in un'unica azione.
 - Messaggi che RACCONTANO cosa è già successo ("BE preso", "BE HIT dopo TP2", "TP1 HIT", "-60 pips", "chiuso")
   o la posizione personale di Ivan ("io ho BE a 4116", "io sono già fuori") sono informazioni, NON ordini: NONE.
-- INTENZIONE REALE, non parole chiave: un'azione va eseguita SOLO se l'ultimo messaggio è un ordine
-  diretto e immediato ("chiudiamo tutto", "chiudiamo ora", "fuori", "BE"). Il contesto decide:
+- INTENZIONE REALE, non parole chiave: un'azione va eseguita SOLO se dai messaggi recenti emerge un ordine
+  diretto e immediato ("chiudiamo tutto", "chiudiamo ora", "fuori", "BE"): dall'ultimo messaggio, oppure da
+  un ordine precedente che l'ultimo messaggio precisa (vedi sopra). Il contesto decide:
   la stessa parola ("chiudiamo") può essere un ordine o solo un'ipotesi.
 - Frasi CONDIZIONALI, IPOTETICHE o DUBITATIVE non sono ordini: "se non reagisce chiudiamo",
   "pronti a chiudere se ve lo dico", "se torna su chiudiamo", "altrimenti andremo a chiudere",
