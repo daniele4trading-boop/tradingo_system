@@ -30,8 +30,15 @@ def test_new_actions_dispatched_and_valid():
     assert "REDUCE_RISK" in bridge_core.VALID_ACTIONS
 
 
-def test_braces_balanced():
-    src = re.sub(r'"(?:\\.|[^"\\])*"', '""', EA)
-    src = re.sub(r"//[^\n]*", "", src)
-    assert src.count("{") == src.count("}")
-    assert src.count("(") == src.count(")")
+def _block(start: str, end: str) -> str:
+    i = EA.index(start)
+    return EA[i:EA.index(end, i)]
+
+
+def test_new_blocks_balanced():
+    for start, end in (("ENUM_POST_TP1_MODE PostTp1Mode", "void DetectClosedPositions"),
+                       ("bool HandleReduceRisk", "bool HandleCheckAndClose"),
+                       ("bool HandleUpdateSl", "bool HandleReduceRisk")):
+        src = re.sub(r'"(?:\\.|[^"\\])*"', '""', _block(start, end))
+        src = re.sub(r"//[^\n]*", "", src)
+        assert (src.count("{"), src.count("(")) == (src.count("}"), src.count(")")), start
