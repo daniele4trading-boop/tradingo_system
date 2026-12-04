@@ -3230,7 +3230,9 @@ def _hybrid_cut_sl(target: dict, amount: float | None, unit: str) -> float | Non
     if dist <= 0 or dist >= abs(entry - sl):
         return None
     sign = 1 if target["direction"] == "BUY" else -1
-    digits = max(len(str(entry).partition(".")[2]), len(str(sl).partition(".")[2]))
+    # str(1.10000) = "1.1": i decimali dei prezzi non bastano, conta il pip del simbolo.
+    pip_digits = len(f"{_hybrid_pip(target['symbol']):.10f}".rstrip("0").partition(".")[2]) + 1
+    digits = max(len(str(entry).partition(".")[2]), len(str(sl).partition(".")[2]), pip_digits)
     return round(entry - sign * dist, digits)
 
 
