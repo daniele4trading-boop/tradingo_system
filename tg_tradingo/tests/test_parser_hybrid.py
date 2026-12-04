@@ -217,3 +217,15 @@ def test_single_typo_tp_dropped_setup_kept():
     # tutti incoerenti: refuso sull'entry, niente ritocchi (il bridge scarta il setup)
     s = _p("🔴SELL EURGBP 0.73675\nTP1 0.83320\nTP2 0.82970\nSL 0.84035", FX, msg_id=3122)
     assert s["tp_levels"] == [0.8332, 0.8297]
+
+
+
+def test_forecast_anticipate_not_executed():
+    _p("🔴SELL AUDCHF 0.58150\nTP1 0.57700\nTP2 0.57300\nTP3 open\nSL 0.58570", FX, msg_id=3043)
+    for t in ("Probabilmente anticipiamo il TP1", "Forse anticipiamo il TP2", "Pensiamo di anticipare lo stop"):
+        assert _p(t, FX, reply_to=3043) is None, t
+
+
+def test_cut_stop_keeps_pip_precision_with_trailing_zeros():
+    _p("🔴SELL EURUSD 1.10000\nTP1 1.09500\nTP2 open\nSL 1.10500", FX, msg_id=3050)
+    assert _p("Tagliamo lo stop a -20 pips", FX, reply_to=3050)["new_sl"] == 1.102

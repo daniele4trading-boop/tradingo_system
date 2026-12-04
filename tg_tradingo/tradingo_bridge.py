@@ -3139,7 +3139,8 @@ HYBRID_HALF_RISK_FOLLOWUP_SEC = 300
 # Gestione condizionale/ipotetica: nessun ordine ("senza escludere un possibile taglio").
 _HYBRID_HYPOTHETICAL_RE = re.compile(
     r"\bPOSSIBIL\w*|\bEVENTUAL\w*|\bPOTREBB\w*|\bVALUT\w*|\bQUALORA\b|\bSE\s+(?:IL|LA|ARRIV|DOVESS)"
-    r"|\bPER\s+CHI\b|\bCHI\s+(?:VUOLE|DESIDERA|PREFERISCE)\b|\bSENZA\s+ESCLUDERE\b")
+    r"|\bPER\s+CHI\b|\bCHI\s+(?:VUOLE|DESIDERA|PREFERISCE)\b|\bSENZA\s+ESCLUDERE\b"
+    r"|\bPROBABIL\w*|\bFORSE\b|\bVOLENDO\b|\bPENS\w*\s+DI\b|\bPREVED\w*")
 # Il TP piu lontano di N volte lo stop e un refuso (TP1 2.400444 su GBPNZD).
 HYBRID_TP_MAX_SL_MULT = 10.0
 _HYBRID_LAST: dict[str, dict] = {}
