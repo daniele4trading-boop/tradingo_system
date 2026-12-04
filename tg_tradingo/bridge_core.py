@@ -121,6 +121,7 @@ VALID_ACTIONS = frozenset({
     "UPDATE_TP",
     "UPDATE_SL",
     "CHECK_AND_CLOSE",
+    "REDUCE_RISK",
 })
 
 ACTIONS_REQUIRING_DIRECTION = frozenset({
@@ -140,6 +141,7 @@ ACTIONS_REQUIRING_SYMBOL = frozenset({
     "CLOSE_SELECTIVE",
     "BREAK_EVEN_PRICE",
     "CLOSE_HALF_BE",
+    "REDUCE_RISK",
 })
 
 # CLOSE_SELECTIVE: quali posizioni restano aperte.

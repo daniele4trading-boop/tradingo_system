@@ -3129,6 +3129,18 @@ _HYBRID_PENDING_RE = re.compile(r"\b(?:BUY|SELL)\s+(?:LIMIT|STOP)\b")
 _HYBRID_SL_RE = re.compile(r"\bSL\s*:?\s*(\d+(?:[.,]\d+)?)")
 _HYBRID_TP_RE = re.compile(r"\bTP\s*([1-4])\s*:?\s*(\d+(?:[.,]\d+)?|OPEN)")
 _HYBRID_TRADES: dict[tuple[str, int], dict] = {}
+# "Low risk" / "rischio a metà": il provider dimezza il rischio del setup.
+_HYBRID_HALF_RISK_RE = re.compile(
+    r"\bLOW\s*RISK\b|\bRISCHIO\s+(?:A\s+)?MET[AÀ]\b|\bMET[AÀ]\s+RISCHIO\b"
+    r"|\bMEZZO\s+RISCHIO\b|\bRISCHIO\s+DIMEZZATO\b|\bHALF\s+RISK\b")
+# Un "Low risk" da solo dopo il setup riduce le gambe gia aperte (17/11: 38 s dopo).
+HYBRID_HALF_RISK_FOLLOWUP_SEC = 300
+# Gestione condizionale/ipotetica: nessun ordine ("senza escludere un possibile taglio").
+_HYBRID_HYPOTHETICAL_RE = re.compile(
+    r"\bPOSSIBIL\w*|\bEVENTUAL\w*|\bPOTREBB\w*|\bVALUT\w*|\bQUALORA\b|\bSE\s+(?:IL|LA|ARRIV|DOVESS)"
+    r"|\bPER\s+CHI\b|\bCHI\s+(?:VUOLE|DESIDERA|PREFERISCE)\b|\bSENZA\s+ESCLUDERE\b")
+# Il TP piu lontano di N volte lo stop e un refuso (TP1 2.400444 su GBPNZD).
+HYBRID_TP_MAX_SL_MULT = 10.0
 _HYBRID_LAST: dict[str, dict] = {}
 
 
@@ -3180,6 +3192,46 @@ def _hybrid_edit_levels(ch: dict, trade: dict, direction: str, symbol: str,
     }
 
 
+def _hybrid_pip(symbol: str) -> float:
+    if symbol.startswith(("XAU", "GOLD")):
+        return 0.1
+    return 0.01 if symbol.endswith("JPY") else 0.0001
+
+
+def _hybrid_drop_typo_tp(tag: str, direction: str, entry: float, sl: float,
+                         tps: list[float], raw: str) -> list[float]:
+    """Scarta un solo TP incoerente (lato sbagliato o assurdamente lontano).
+
+    Se piu TP sono incoerenti il refuso e sull'entry: la lista resta com'e e la
+    validazione del bridge scarta il setup (27/10 EURGBP 0.73675).
+    """
+    risk = abs(entry - sl)
+    sign = 1 if direction == "BUY" else -1
+
+    def ok(tp: float) -> bool:
+        dist = (tp - entry) * sign
+        return dist > 0 and dist <= HYBRID_TP_MAX_SL_MULT * risk
+
+    bad = [tp for tp in tps if not ok(tp)]
+    if len(bad) != 1 or len(tps) < 2:
+        return tps
+    log.warning(f"[{tag}] TP {bad[0]} incoerente con {direction} @ {entry}, scartato: {raw[:60]}")
+    return [tp for tp in tps if tp != bad[0]]
+
+
+def _hybrid_cut_sl(target: dict, amount: float | None, unit: str) -> float | None:
+    """"Tagliamo lo stop a -60 pips" / "a -0,6R" -> nuovo SL rispetto all'entry del setup."""
+    entry, sl = target.get("entry"), target.get("sl")
+    if amount is None or not entry or not sl:
+        return None
+    dist = amount * abs(entry - sl) if unit == "R" else amount * _hybrid_pip(target["symbol"])
+    if dist <= 0 or dist >= abs(entry - sl):
+        return None
+    sign = 1 if target["direction"] == "BUY" else -1
+    digits = max(len(str(entry).partition(".")[2]), len(str(sl).partition(".")[2]))
+    return round(entry - sign * dist, digits)
+
+
 def parser_hybrid(text: str, ch: dict, state: BridgeState | None = None,
                   reply_to: int | None = None, msg_id: int | None = None,
                   is_edit: bool = False) -> dict | None:
@@ -3206,17 +3258,21 @@ def parser_hybrid(text: str, ch: dict, state: BridgeState | None = None,
         if (direction == "BUY" and sl >= entry) or (direction == "SELL" and sl <= entry):
             log.warning(f"[{tag}] SL dal lato sbagliato, nessun segnale: {raw[:60]}")
             return None
+        tps = _hybrid_drop_typo_tp(tag, direction, entry, sl, tps, raw)
+        lot_factor = 0.5 if _HYBRID_HALF_RISK_RE.search(upper) else None
         known = _HYBRID_TRADES.get((tag, int(msg_id))) if is_edit and msg_id is not None else None
         if known is not None:
             return _hybrid_edit_levels(ch, known, direction, symbol, sl, tps, raw)
         trade = {"symbol": symbol, "direction": direction, "entry": entry,
-                 "sl": sl, "tp_levels": tps, "runner_legs": runner}
+                 "sl": sl, "tp_levels": tps, "runner_legs": runner,
+                 "opened_at": time.monotonic(), "half_risk": lot_factor is not None}
         if msg_id is not None:
             _HYBRID_TRADES[(tag, int(msg_id))] = trade
         _HYBRID_LAST[tag] = trade
         log.info(f"[{tag}] OPEN {direction} {symbol} @ {entry} TP={tps}"
-                 f"{' +runner' if runner else ''} SL={sl}")
-        return {
+                 f"{' +runner' if runner else ''} SL={sl}"
+                 f"{' lot_factor=0.5' if lot_factor else ''}")
+        signal = {
             "action":       "OPEN",
             "direction":    direction,
             "symbol":       symbol,
@@ -3227,6 +3283,9 @@ def parser_hybrid(text: str, ch: dict, state: BridgeState | None = None,
             "magic_base":   ch["magic_base"],
             "raw_message":  raw,
         }
+        if lot_factor is not None:
+            signal["lot_factor"] = lot_factor
+        return signal
 
     if len(upper) > 160:
         return None
@@ -3236,10 +3295,30 @@ def parser_hybrid(text: str, ch: dict, state: BridgeState | None = None,
     base = {"symbol": target["symbol"], "direction": target["direction"],
             "magic_base": ch["magic_base"], "raw_message": raw}
 
-    m_ant = re.search(r"ANTICIP\w*\s+(?:QUA\s+|QUI\s+)?(?:IL\s+)?(?:NOSTRO\s+)?TP\s*(\d)", upper)
-    if m_ant:
-        log.info(f"[{tag}] CHECK_AND_CLOSE_TP{m_ant.group(1)} {target['symbol']}: {raw[:60]}")
-        return {"action": "CHECK_AND_CLOSE_TP", "tp_index": int(m_ant.group(1)), **base}
+    if re.fullmatch(r"\W*" + _HYBRID_HALF_RISK_RE.pattern + r"\W*", upper):
+        age = time.monotonic() - target.get("opened_at", float("-inf"))
+        if target.get("half_risk") or (reply_to is None and age > HYBRID_HALF_RISK_FOLLOWUP_SEC):
+            return None
+        target["half_risk"] = True
+        log.info(f"[{tag}] REDUCE_RISK 0.5 {target['symbol']} (low risk dopo il setup): {raw[:60]}")
+        return {"action": "REDUCE_RISK", "fraction": 0.5, **base}
+    hypothetical = bool(_HYBRID_HYPOTHETICAL_RE.search(upper))
+    m_cut = re.search(r"TAGLI\w*\s+(?:LO\s+|IL\s+)?(?:STOP\s*-?\s*LOSS|STOPLOSS|STOP|SL)\s+A\s+-\s*(\d+(?:[.,]\d+)?)\s*(R\b|P?IPS?\b|PIP\w*)",
+                      upper)
+    if m_cut and not hypothetical:
+        new_sl = _hybrid_cut_sl(target, pf(m_cut.group(1)), m_cut.group(2))
+        if new_sl is None:
+            return None
+        log.info(f"[{tag}] UPDATE_SL {target['symbol']} SL={new_sl} (taglio stop): {raw[:60]}")
+        return {"action": "UPDATE_SL", "new_sl": new_sl, "close_if_crossed": True, **base}
+    m_ant = re.search(r"ANTICIP\w*\s+(?:ORA\s+|QUA\s+|QUI\s+)?(?:IL\s+|LO\s+)?(?:NOSTRO\s+)?(TP\s*(\d)|STOP)",
+                      upper)
+    if m_ant and not hypothetical:
+        if m_ant.group(2) and (ch.get("hybrid") or {}).get("anticipate_tp") == "close_leg":
+            log.info(f"[{tag}] CHECK_AND_CLOSE_TP{m_ant.group(2)} {target['symbol']}: {raw[:60]}")
+            return {"action": "CHECK_AND_CLOSE_TP", "tp_index": int(m_ant.group(2)), **base}
+        log.info(f"[{tag}] CLOSE_ALL_SYMBOL {target['symbol']} (anticipo {m_ant.group(1)}): {raw[:60]}")
+        return {"action": "CLOSE_ALL_SYMBOL", **base}
     sl_word = r"(?:STOP\s*-?\s*LOSS|STOPLOSS|\bSL\b)"
     if re.search(rf"(?:SPOST|PORT|CORRE|ERRORE|AGGIORN)\w*.*{sl_word}|{sl_word}.*\bÈ\b", upper):
         if re.search(r"BREAK\s*-?\s*EVEN|BREAKEVEN|\bBE\b|INGRESSO|ENTRATA", upper):
@@ -3261,7 +3340,7 @@ def parser_hybrid(text: str, ch: dict, state: BridgeState | None = None,
         rf"|{sl_word}\s+E\s+SETUP\s+INVALIDATO", upper):
         log.info(f"[{tag}] CHECK_AND_CLOSE {target['symbol']} (stop preso): {raw[:60]}")
         return {"action": "CHECK_AND_CLOSE", **base}
-    if re.search(r"\bCHIUD\w*\b|\bSI\s+CHIUDE\b", upper) and not re.search(
+    if re.search(r"\bCHIUD\w*\b|\bSI\s+CHIUDE\b|\bCHIEDIAMO\s+QUI\b", upper) and not re.search(
             r"GIORNATA|SETTIMANA|\bPARTE\b|PARZIAL|PER\s+CHI|CHI\s+VUOLE|IMPOSTATE|PU[OÒ]\s+CHIUDER", upper):
         log.info(f"[{tag}] CLOSE_ALL_SYMBOL {target['symbol']}: {raw[:60]}")
         return {"action": "CLOSE_ALL_SYMBOL", **base}

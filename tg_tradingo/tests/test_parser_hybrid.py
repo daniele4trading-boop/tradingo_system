@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bridge_core
 import tradingo_bridge as tb
 
 GOLD = {"id": "CH_HYBRIDGOLD", "magic_base": 15000}
@@ -34,7 +35,7 @@ def test_replies_follow_reply_to_not_last_signal():
     _p("🔴SELL AUDCHF 0.58150\n\nTP1 0.57700\nTP2 0.57300\nTP3 open\n\nSL 0.58570 (44 pips)", FX, msg_id=3043)
     _p("🟢BUY USDJPY 158.160\n\nTP1 159.000\nTP2 open\nTP3 open\n\nSL 157.300 (85 pips)", FX, msg_id=3045)
     s = _p("Noi anticipiamo il tp1 qui 🔥", FX, reply_to=3043)
-    assert (s["action"], s["tp_index"], s["symbol"], s["direction"]) == ("CHECK_AND_CLOSE_TP", 1, "AUDCHF", "SELL")
+    assert (s["action"], s["symbol"], s["direction"]) == ("CLOSE_ALL_SYMBOL", "AUDCHF", "SELL")
     assert _p("Stoploss preso", FX, reply_to=3045)["action"] == "CHECK_AND_CLOSE"
     assert _p("Noi chiudiamo ora la posizione a 2.3R 🔥", FX, reply_to=3043)["action"] == "CLOSE_ALL_SYMBOL"
     assert _p("Break even preso", FX, reply_to=3043)["action"] == "CHECK_AND_BE"
@@ -117,3 +118,102 @@ def test_edit_of_open_signal_updates_sl_and_tp():
 def test_edit_changing_direction_of_open_signal_ignored():
     assert _p("▲ Buy xauusd.pro 3929\nSl: 3919\nTp1: 3939", msg_id=7301)["action"] == "OPEN"
     assert _p("▼ Sell xauusd.pro 3928\nSl: 3938\nTp1: 3918", msg_id=7301, is_edit=True) is None
+
+
+FX_LEG = {**FX, "hybrid": {"anticipate_tp": "close_leg"}}
+
+
+def test_low_risk_in_setup_halves_lot():
+    s = _p("Low risk\n\n▲ Buy xauusd.pro 4120\n\nSl: 4110 (100 pips)\n\nTp1: 4127\nTp2: 4140\nTp3: open", msg_id=7148)
+    assert (s["action"], s["lot_factor"]) == ("OPEN", 0.5)
+    import bridge_core
+    bridge_core.apply_lot_rules(s, {**GOLD, "execution": {"fixed_lot_single": 0.02, "fixed_lot_per_tp": 0.02}})
+    assert s["fixed_lot"] == 0.01
+    s = _p("Rischio a metà\n🔴SELL EURUSD 1.16000\nTP1 1.15800\nTP2 open\nSL 1.16200", FX, msg_id=3401)
+    assert s["lot_factor"] == 0.5
+    s = _p("▼ Sell xauusd.pro 3644\n\nSl: 3652 (80 pips)\nRisk 0.01 lot ≈ 8$\n\nTp1: 3636\nTp2: 3628\nTp3: open", msg_id=7258)
+    assert "lot_factor" not in s
+
+
+def test_low_risk_after_setup_reduces_open_legs_once():
+    # 17/11: setup 7177, "Low risk" 38 s dopo come messaggio separato
+    _p("▼ Sell xauusd.pro 3857\n\nSl: 3864 (70 pips)\n\nTp1: 3850 Tp2: 3843 Tp3: open", msg_id=7177)
+    s = _p("Low risk")
+    assert (s["action"], s["fraction"], s["symbol"], s["direction"]) == ("REDUCE_RISK", 0.5, "XAUUSD", "SELL")
+    assert bridge_core.validate_signal(s)[0]
+    assert _p("Low risk") is None
+    assert _p("Low risk per chi non ha margine") is None
+    s = _p("Low risk\n\n▼ Sell xauusd.pro 4042\nSl: 4058\nTp1: 4037\nTp2: 4030", msg_id=7117)
+    assert s["lot_factor"] == 0.5 and _p("Low Risk", reply_to=7117) is None
+
+
+def test_low_risk_long_after_setup_ignored(monkeypatch):
+    _p("▼ Sell xauusd.pro 3857\n\nSl: 3864\n\nTp1: 3850", msg_id=7190)
+    t0 = tb.time.monotonic()
+    monkeypatch.setattr(tb.time, "monotonic", lambda: t0 + tb.HYBRID_HALF_RISK_FOLLOWUP_SEC + 1)
+    assert _p("Low risk") is None
+
+
+def test_cut_stop_to_minus_n_pips_moves_sl():
+    # 24/11 Gold: "Noi tagliamo lo stop a -60 ips" (refuso di pips)
+    _p("▲ Buy xauusd.pro 3622\n\nSl: 3612 (100 pips)\n\nTp1: 3632\nTp2: 3642\nTp3: open", msg_id=7225)
+    for t in ("Noi tagliamo lo stop a -60 ips", "Noi tagliamo lo stop a -60 pips"):
+        s = _p(t, reply_to=7225)
+        assert (s["action"], s["new_sl"], s["close_if_crossed"]) == ("UPDATE_SL", 3616.0, True), t
+    _p("🔴SELL AUDCHF 0.58150\nTP1 0.57700\nTP2 0.57300\nTP3 open\nSL 0.58570 (42 pips)", FX, msg_id=3043)
+    s = _p("Tagliamo lo stop loss a -20 pips", FX, reply_to=3043)
+    assert (s["action"], s["new_sl"], s["direction"]) == ("UPDATE_SL", 0.5835, "SELL")
+    s = _p("Tagliamo lo stop a -0,5R", FX, reply_to=3043)
+    assert s["new_sl"] == 0.5836
+    _p("🟢BUY USDJPY 158.160\nTP1 159.000\nTP2 open\nSL 157.300 (86 pips)", FX, msg_id=3045)
+    assert _p("tagliamo lo stop a -30 pips", FX, reply_to=3045)["new_sl"] == 157.86
+    # taglio piu largo dello stop originale: non e un taglio
+    assert _p("Noi tagliamo lo stop a -120 pips", reply_to=7225) is None
+
+
+def test_anticipate_tp_or_stop_closes_whole_setup():
+    _p("🔴SELL AUDCHF 0.58150\nTP1 0.57700\nTP2 0.57300\nTP3 open\nSL 0.58570", FX, msg_id=3043)
+    for t in ("Noi anticipiamo il tp1 qui🔥", "Noi anticipiamo qui il tp 3 a +2,77R", "Anticipiamo il TP2",
+              "Noi anticipiamo ora lo stop loss a -0,6R aspettando il movimento successivo"):
+        s = _p(t, FX, reply_to=3043)
+        assert (s["action"], s["symbol"], s["direction"]) == ("CLOSE_ALL_SYMBOL", "AUDCHF", "SELL"), t
+    s = _p("Noi anticipiamo il tp1 qui🔥", FX_LEG, reply_to=3043)
+    assert (s["action"], s["tp_index"]) == ("CHECK_AND_CLOSE_TP", 1)
+
+
+def test_close_here_messages_close_all():
+    _p("▲ Buy xauusd.pro 3892\nSl: 3882\nTp1: 3902\nTp2: 3912\nTp3: open", msg_id=7101)
+    for t in ("Noi chiudiamo qui a Tp 3 1:4,2", "Noi chiudiamo il trade qui a -20 pips", "Noi chiudiamo  -20 pip",
+              "Noi chiudiamo tutta la posizione a +2,5R", "Noi chiediamo qui a tp3"):
+        assert _p(t, reply_to=7101)["action"] == "CLOSE_ALL_SYMBOL", t
+
+
+def test_tp_milestones_and_stop_before_tp():
+    _p("▲ Buy xauusd.pro 3892\nSl: 3882\nTp1: 3902\nTp2: 3912\nTp3: 3922", msg_id=7102)
+    for t in ("Tp 1 preso", "Tp1 raggiunto 🔥", "Tp 2 raggiunto", "Tp 3 raggiunto a 1:3R"):
+        assert _p(t, reply_to=7102) is None, t
+    assert _p("Stop loss preso", reply_to=7102)["action"] == "CHECK_AND_CLOSE"
+
+
+def test_hypothetical_management_ignored():
+    _p("▲ Buy xauusd.pro 3622\nSl: 3612\nTp1: 3632\nTp2: 3642", msg_id=7226)
+    for t in ("Rimaniamo in osservazione, senza escludere un possibile taglio anticipato dello stop.",
+              "Se il prezzo non reagisce valutiamo di tagliare lo stop a -50 pips",
+              "Potremmo anticipare il tp1 se il prezzo rallenta",
+              "Per chi vuole può anticipare il TP1 qui",
+              "Chi ha margine può comunque tenere la posizione aperta",
+              "Setup invalidato siamo interessati ad entrare sell"):
+        assert _p(t, reply_to=7226) is None, t
+
+
+def test_single_typo_tp_dropped_setup_kept():
+    # 19/11 USDCHF SELL con TP2 sopra l'entry
+    s = _p("🔴SELL USDCHF 0.80274\nTP1 0.79900\nTP2 0.93900\nTP3 open\nSL 0.80650", FX, msg_id=3120)
+    assert (s["action"], s["tp_levels"], s["runner_legs"]) == ("OPEN", [0.799], 1)
+    assert bridge_core.validate_signal(s)[0]
+    # TP assurdamente lontano (cifra in piu)
+    s = _p("🟢BUY GBPNZD 2.33400\nTP1 2.400444\nTP2 2.34600\nSL 2.32800", FX, msg_id=3121)
+    assert s["tp_levels"] == [2.346]
+    # tutti incoerenti: refuso sull'entry, niente ritocchi (il bridge scarta il setup)
+    s = _p("🔴SELL EURGBP 0.73675\nTP1 0.83320\nTP2 0.82970\nSL 0.84035", FX, msg_id=3122)
+    assert s["tp_levels"] == [0.8332, 0.8297]
