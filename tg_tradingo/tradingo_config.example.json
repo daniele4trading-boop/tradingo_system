@@ -148,6 +148,7 @@
       "parser": "hybrid",
       "signal_file": "signal_ch_hybridgold.json",
       "hybrid": {"anticipate_tp": "close_all"},
+      "interpreter": {"enabled": false, "shadow": true, "debounce_sec": 20},
       "magic_base": 15000,
       "execution": {
         "mode": "fixed_lot",
@@ -165,6 +166,7 @@
       "parser": "hybrid",
       "signal_file": "signal_ch_hybridfx.json",
       "hybrid": {"anticipate_tp": "close_all"},
+      "interpreter": {"enabled": false, "shadow": true, "debounce_sec": 20},
       "magic_base": 16000,
       "execution": {
         "mode": "fixed_lot",

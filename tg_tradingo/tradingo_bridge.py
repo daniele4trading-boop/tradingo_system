@@ -46,6 +46,7 @@ from bridge_core import (
     validate_signal,
 )
 from bridge_journal import append_bridge_event, write_heartbeat
+from hybrid_interpreter import HybridInterpreter, hybrid_interpretation_to_signal
 from ivan_interpreter import (
     InterpreterConfig,
     IvanInterpreter,
@@ -3444,6 +3445,78 @@ async def run_bridge():
             f"size_upgrade={icfg.size_upgrade}/{icfg.size_window_sec}s"
         )
 
+    # Interprete LLM Hybrid: solo SHADOW (logga accanto al parser, non scrive mai segnali).
+    hybrid_llm: dict[int, tuple[InterpreterConfig, HybridInterpreter, IvanMessageBuffer]] = {}
+    hybrid_llm_tasks: dict[int, asyncio.Task] = {}
+    for cid, cfg in channel_map.items():
+        if cfg["parser"] != "hybrid":
+            continue
+        icfg = InterpreterConfig.from_channel(cfg)
+        if not icfg.enabled:
+            continue
+        from secrets_store import store as _ss
+        if not _ss.get(icfg.api_key_env):
+            log.warning(f"  {cfg['id']} interpreter abilitato ma {icfg.api_key_env} assente: disattivato")
+            continue
+        if not icfg.shadow:
+            log.warning(f"  {cfg['id']} interpreter Hybrid: live non supportato, forzato shadow")
+            icfg.shadow = True
+        hybrid_llm[cid] = (icfg, HybridInterpreter(icfg), IvanMessageBuffer())
+        log.info(f"  {cfg['id']} interpreter LLM {icfg.model} mode=shadow debounce={icfg.debounce_sec}s")
+
+    async def hybrid_llm_evaluate(cid: int, ch_cfg: dict, trade: dict | None,
+                                  parser_action: str | None, delay: float):
+        _, interp, buf = hybrid_llm[cid]
+        try:
+            if delay > 0:
+                await asyncio.sleep(delay)
+            now = time.time()
+            context, pending = buf.take_pending(now)
+            if not pending or not context:
+                return
+            res = await asyncio.to_thread(interp.interpret, context, trade, buf.executed(now))
+            signal = hybrid_interpretation_to_signal(res, ch_cfg, trade, context[-1], _hybrid_cut_sl)
+            append_bridge_event(CONFIG, {
+                "ts_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "channel_id": ch_cfg["id"],
+                "chat_id": cid,
+                "message_id": pending[-1],
+                "event_type": "LLM",
+                "raw_text": " | ".join(context[-3:]),
+                "outcome": "LLM_SHADOW" if signal else "LLM_NONE",
+                "action": (signal or {}).get("action"),
+                "parser_action": parser_action,
+                "payload": signal,
+                "llm": res.raw,
+            })
+            log.info(
+                f"[HYBRID_LLM shadow] {ch_cfg['id']} llm={res.action} -> {(signal or {}).get('action')} "
+                f"new_sl={(signal or {}).get('new_sl')} parser={parser_action} "
+                f"conf={res.confidence:.2f} :: {res.reason[:60]} <- {context[-1][:60]!r}"
+            )
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:  # noqa: BLE001
+            log.error(f"[HYBRID_LLM] errore: {e}\n{traceback.format_exc()}")
+
+    def hybrid_llm_feed(cid: int, ch_cfg: dict, text: str, message_id: int,
+                        reply_to: int | None, signal: dict | None):
+        _, _, buf = hybrid_llm[cid]
+        action = (signal or {}).get("action")
+        if action in ("OPEN", "UPDATE_OPEN") or _HYBRID_OPEN_RE.search(strip_md(text).upper()):
+            buf.reset()  # nuovo setup: contesto nuovo
+            return
+        now = time.time()
+        buf.push(now, int(message_id), text)
+        if signal:
+            buf.mark_executed(now, describe_signal(signal))
+        prev = hybrid_llm_tasks.get(cid)
+        if prev and not prev.done():
+            prev.cancel()
+        delay = 0.0 if is_urgent(text) else float(hybrid_llm[cid][0].debounce_sec)
+        hybrid_llm_tasks[cid] = asyncio.create_task(hybrid_llm_evaluate(
+            cid, ch_cfg, _hybrid_target(ch_cfg, reply_to), action, delay))
+
     def llm_only(icfg: InterpreterConfig):
         return icfg.live_instances or None
 
@@ -3681,6 +3754,9 @@ async def run_bridge():
                 raise
 
             signal = coerce_edit_open_to_update(signal, is_edit)
+            if int(chat_id) in hybrid_llm and not is_edit:
+                hybrid_llm_feed(int(chat_id), ch_cfg, text, int(message_id),
+                                getattr(event.message, "reply_to_msg_id", None), signal)
             write_exclude = None
             size_setup = None
 
