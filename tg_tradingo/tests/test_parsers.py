@@ -2805,3 +2805,54 @@ class TestIvanReentryAfterInvalidSetup:
             {"direction": "SELL", "symbol": "XAUUSD", "entry": 3858.0, "tp_levels": [], "sl": None}
         )
         assert parser_ivan_vip("Rientriamo da qui", CH_IVAN, bridge_state) is None
+
+
+class TestCH2GoldBotReportsAndSpanish:
+    """Audit nov 2026: report del bot MT4 letti come aperture, formato ES non letto."""
+
+    @pytest.mark.parametrize("text", [
+        "🟠 CLOSED - XAUUSD Buy 🟠\n\n--------{ CLOSED }---------\nEntry:  3971.75\nExit:   3974.56\nProfit: 24.8€\nPips:   28.1",
+        "🟠 PARTIAL - XAUUSD Sell 🟠\n\n----{ PARTIAL CLOSED }-----\nClosed 50.0% of initial Size\nPartial Number 1",
+        "🛠️ XAUUSD Buy - Modified\n\n# 51196430\n-------{ Moved TP }--------\n🗑️ Old TP: 4078.00\n👉 New TP: 4084.00 [252.5 Pips]",
+        "♻️ Daily Report ♻️\n\n🔴 XAUUSD Sell -124.0 Pips -0.22%\nPartial Orders are merged",
+        "Trade speciale in arrivo (solo VIP)\n\nNAS100 (US100) SWING SELL 27044\nlottaggio 0.10\nTP: 21562.27\nSL: 28943",
+    ])
+    def test_bot_reports_never_open(self, bridge_state: BridgeState, text: str):
+        sig = parser_sala_gold(text, CH2, bridge_state)
+        assert sig is None or sig["action"] not in ("OPEN", "OPEN_NOW", "UPDATE_OPEN")
+
+    def test_modified_moved_sl_breakeven_still_be(self, bridge_state: BridgeState):
+        text = ("🛠️ XAUUSD Sell - Modified\n\n# 51001409\n-------{ Moved SL }--------\n"
+                "🗑️ Old SL: 3907.18\n👉 New SL: 3906.98 [1.0 Pips]\n---------------------------\n"
+                "Stop moved to Breakeven")
+        sig = parser_sala_gold(text, CH2, bridge_state)
+        assert sig is not None and sig["action"] == "CHECK_AND_BE"
+
+    def test_spanish_compra_ahora_en_dash_levels(self, bridge_state: BridgeState):
+        text = "Compra oro ahora en 3628 - 3618\n\nSL - 3612\n\nTP 1 - 3638 ✅\nTP 2 - 3648 ✅\nTP 3 - 3658 ✅"
+        sig = parser_sala_gold(text, CH2, bridge_state)
+        assert sig["action"] == "OPEN" and sig["direction"] == "BUY"
+        assert sig["entry_range"] == [3618.0, 3628.0]
+        assert sig["sl"] == 3612.0
+        assert sig["tp_levels"] == [3638.0, 3648.0, 3658.0]
+
+    def test_spanish_venta_de_oro_ahora_en(self, bridge_state: BridgeState):
+        text = "Venta de oro ahora en 3624 - 3632\n\nSL - 3637\n\nTP 1 - 3614 ✅\nTP 2 - 3602 ✅"
+        sig = parser_sala_gold(text, CH2, bridge_state)
+        assert sig["action"] == "OPEN" and sig["direction"] == "SELL"
+        assert sig["entry_range"] == [3624.0, 3632.0]
+        assert sig["sl"] == 3637.0
+        assert sig["tp_levels"] == [3614.0, 3602.0]
+
+    def test_spanish_commentary_venta_no_open(self, bridge_state: BridgeState):
+        assert parser_sala_gold("Evitamos la venta de oro", CH2, bridge_state) is None
+
+    def test_mixed_tp_forms_keep_all_targets(self, bridge_state: BridgeState):
+        text = "BUY GOLD 4425 - 4422\nSL 4415\nTP1 4429\nTP2 - 4439"
+        sig = parser_sala_gold(text, CH2, bridge_state)
+        assert sig["tp_levels"] == [4429.0, 4439.0]
+
+    def test_bot_report_regex_matches_raw_edit_text(self):
+        from tradingo_bridge import _GOLD_BOT_REPORT_RE, _gold_canonicalize
+        canon = _gold_canonicalize("🟠 CLOSED - XAUUSD Buy 🟠\nEntry: 3971.75\nExit: 3974.56".upper())
+        assert _GOLD_BOT_REPORT_RE.search(canon.lstrip())

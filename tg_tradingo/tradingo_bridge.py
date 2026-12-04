@@ -592,6 +592,8 @@ GOLD_NOW_WORDS = (
 GOLD_SELL_PHRASES = (
     r"ON\s+SALE", r"FOR\s+SALE", r"IN\s+VENDITA", r"A\s+LA\s+VENTA",
     r"EN\s+VENTA",
+    # ES: "Venta de oro ahora en 3624 - 3632" (19/11, 02/12 non letti)
+    r"VENTA\s+DE(?=\s+ORO\s+AHORA\s+(?:EN\s+)?\d)",
     # FR: il canale scrive anche "Tjrs en vente ici", "Or a vendre 4342-4350".
     r"EN\s+VENTE", r"A\s+VENDRE",
 )
@@ -605,7 +607,7 @@ GOLD_BUY_PHRASES = (
 # 4422", "Sell gold @ 4407", "Precio actual del oro: 4414,8 - 4422".
 _GOLD_ENTRY_LABEL = (
     r"(?:ZONE|ZONA|AREA|ENTRY|ENTRATA|ENTRADA|PRICE|PREZZO|PRECIO|ACTUAL|DEL|"
-    r"LIVELLO|LEVEL|NIVEL|RANGE)"
+    r"LIVELLO|LEVEL|NIVEL|RANGE|EN)"
 )
 # Separatore tra la direzione e il primo prezzo: spazi, ':', '@' ed etichette.
 _GOLD_ENTRY_SEP = rf"(?:\s|:|@|{_GOLD_ENTRY_LABEL})*"
@@ -615,6 +617,17 @@ _GOLD_TP_KW = r"(?:TP|TYP|T\.P\.?|TAKE\s*PROFIT)"
 
 # "Go sell now gold !": il canale mette NOW anche prima dell'asset.
 _GOLD_NOW_OPT = r"(?:\s+NOW)?"
+
+# Report automatici del bot MT4 del canale ("🟠 CLOSED - XAUUSD Buy",
+# "PARTIAL - XAUUSD Sell", "🛠️ XAUUSD Buy - Modified", "♻️ Daily Report"):
+# riportano trade già gestiti, non sono ordini. Nov 2026: letti come OPEN/OPEN_NOW
+# hanno aperto posizioni senza SL (11/11 "Modified" -> -3193 EUR).
+_GOLD_BOT_REPORT_RE = re.compile(
+    r"^\W*(?:(?:CLOSED|PARTIAL)\s*-\s*(?:GOLD|XAUUSD)\b|(?:GOLD|XAUUSD)\s+(?:BUY|SELL)\s*-\s*MODIFIED\b|"
+    r"(?:DAILY|WEEKLY|MONTHLY)\s+REPORT\b)"
+)
+# Il canale pubblica a volte trade su altri strumenti ("NAS100 (US100) SWING SELL").
+_GOLD_OTHER_ASSET_RE = re.compile(r"\b(?:NAS100|US100|US30|US500|SPX500|GER40|DAX|BTCUSD|BTC)\b")
 
 _GOLD_PENDING_ORDER_RE = re.compile(
     r"\b(?:BUY|SELL)\s+(?:STOP|LIMIT)\b|\b(?:STOP|LIMIT)\s+(?:BUY|SELL)\b"
@@ -1000,6 +1013,14 @@ def parser_sala_gold(text: str, ch: dict, state: BridgeState | None = None) -> d
         log.debug(f"[CH2] Ignorato ({pat}): {raw[:60]}")
         return None
 
+    # ── Report del bot / altri strumenti: mai un'apertura ──────────────────
+    if _GOLD_BOT_REPORT_RE.search(upper.lstrip()):
+        log.info(f"[CH2] Report bot del canale, nessuna apertura: {raw[:60]}")
+        return None
+    if _GOLD_OTHER_ASSET_RE.search(upper):
+        log.info(f"[CH2] Strumento diverso da XAUUSD, ignorato: {raw[:60]}")
+        return None
+
     # ── Controlla se ci sono numeri significativi nel testo ──────────────────
     has_numbers = bool(re.search(r"\d{3,}", upper))
 
@@ -1084,16 +1105,21 @@ def parser_sala_gold(text: str, ch: dict, state: BridgeState | None = None) -> d
 
     # SL — cerca "SL: 4789" o riga "SL 4828"
     sl = None
-    m_sl = re.search(r"\bSL\b\s*[:\s]\s*([\d.,]+)", upper)
+    # ES: "SL - 3612"
+    m_sl = re.search(r"\bSL\b\s*(?:[:\s]|-\s*(?=\d{3}))\s*([\d.,]+)", upper)
     if m_sl:
         sl = pf(m_sl.group(1))
 
-    # TP — gestisce "Tp: 4768*", "Tp. 4824", "TP1: 5195" e il typo "Typ: 4370"
-    tp_matches = re.findall(rf"{_GOLD_TP_KW}\d*\s*[:.]\s*([\d.,]+)\*?", upper)
-    if not tp_matches:
-        # forma senza separatore: "TP 4080", "TP1 4069"
-        tp_matches = re.findall(rf"\b{_GOLD_TP_KW}\d*\s+([\d.,]+)\*?", upper)
-    tps        = [pf(v) for v in tp_matches]
+    # TP — gestisce "Tp: 4768*", "Tp. 4824", "TP1: 5195", il typo "Typ: 4370"
+    # e la forma ES "TP 1 - 3638" (il numero del TP non è il prezzo).
+    # Le forme possono convivere nello stesso setup ("TP1 4429 | TP2 - 4439"):
+    # si uniscono per posizione, una sola cattura per parola TP.
+    found = {m.start(): m.group(1) for m in re.finditer(
+        rf"{_GOLD_TP_KW}(?:\d*|\s+\d(?=\s*-))\s*[:.\-]\s*([\d.,]+)\*?", upper)}
+    # forma senza separatore: "TP 4080", "TP1 4069"
+    for m in re.finditer(rf"\b{_GOLD_TP_KW}\d*\s+(\d{{3,}}[\d.,]*)\*?", upper):
+        found.setdefault(m.start(), m.group(1))
+    tps        = [pf(found[k]) for k in sorted(found)]
 
     if direction is None:
         direction = _gold_infer_direction(entry, entry_range, sl, tps)
@@ -3557,6 +3583,12 @@ async def run_bridge():
                 has_direction = bool(re.search(
                     r"(BUY|SELL)\s+(?:GOLD|XAUUSD)|(?:GOLD|XAUUSD)\s+(BUY|SELL)", upper
                 ))
+                # I report del bot ("CLOSED - XAUUSD Buy …") e gli altri strumenti
+                # non sono un completamento: il parser li scarta e il pending
+                # resterebbe appeso al prossimo setup.
+                canon = _gold_canonicalize(strip_md(text).upper())
+                if _GOLD_BOT_REPORT_RE.search(canon.lstrip()) or _GOLD_OTHER_ASSET_RE.search(canon):
+                    has_direction = False
                 if has_numbers and has_direction and not bridge_state.ch2_pending_open:
                     m = re.search(
                         r"(BUY|SELL)\s+(?:GOLD|XAUUSD)|(?:GOLD|XAUUSD)\s+(BUY|SELL)", upper
