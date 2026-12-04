@@ -2119,6 +2119,10 @@ bool HandleUpdateSl(const string json)
          continue;
       if(!IsOurPosition(g_pos.Ticket(), magicBase, 5))
          continue;
+      // Taglio stop Hybrid: solo le gambe del lato del setup, mai l'opposto.
+      if(closeIfCrossed && dir != "" &&
+         (g_pos.PositionType() == POSITION_TYPE_BUY) != (dir == "BUY"))
+         continue;
       // "Tagliamo lo stop a -60 pips" con il prezzo gia' oltre: il provider e' uscito.
       if(closeIfCrossed && newSl > 0.0)
         {
