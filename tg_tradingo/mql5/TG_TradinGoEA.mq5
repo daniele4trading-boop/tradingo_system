@@ -4047,8 +4047,12 @@ void ProcessPostTpTrail()
          continue;
       int s = PostTpSlot(g_trkSignalId[i]);
       int idx = g_trkTpIndex[i];
-      if(idx >= 1 && idx <= 3 && g_trkReqTp[i] > 0.0)
-         g_ptTp[s * 3 + idx - 1] = g_trkReqTp[i];
+      // TP vivo della posizione: UPDATE_OPEN/UPDATE_TP lo cambiano senza aggiornare g_trkReqTp.
+      double tpNow = PositionSelectByTicket(g_trkTicket[i]) ? PositionGetDouble(POSITION_TP) : 0.0;
+      if(tpNow <= 0.0)
+         tpNow = g_trkReqTp[i];
+      if(idx >= 1 && idx <= 3 && tpNow > 0.0)
+         g_ptTp[s * 3 + idx - 1] = tpNow;
      }
    for(int s = 0; s < ArraySize(g_ptSid); s++)
      {
@@ -4075,7 +4079,9 @@ void ProcessPostTpTrail()
       for(int j = 0; j < 3; j++)
         {
          double tp = g_ptTp[s * 3 + j];
-         if(tp <= 0.0 || (buy ? best < tp : best > tp))
+         if(tp <= 0.0)
+            continue; // gamba gia' chiusa prima di un riavvio EA: livello ignoto
+         if(buy ? best < tp : best > tp)
             break;
          stage = j + 1;
         }
