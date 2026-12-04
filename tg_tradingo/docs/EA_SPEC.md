@@ -102,6 +102,9 @@ Il bridge sovrascrive l'intero file ad ogni evento (scrittura atomica tmp + repl
 | `CLOSE_HALF_BE` | Chiudi metà volume + BE sul resto (ORO: `60 PIPS CLOSE OR BREKIVEN`) |
 | `CHECK_AND_BE` | Se TP1 non chiuso, sposta SL a entry. Opzionale `be_price` (IVAN: entry pubblicato dal setup): con `InpBeMode=BE_SIGNAL_ENTRY` (default) lo SL va al più largo tra fill e `be_price` (BUY: il più basso, SELL: il più alto), mai più stretto del fill; se `be_price` è oltre `InpBeSignalEntryMaxGapPoints` (200) dal fill lo SL si ferma a fill ∓ 200 pts. `BE_FILL_IF_BETTER`: legacy, il più stretto dei due. Opzionale `scope` = `ALL`/`BEST`/`WORST`/`HIGHEST`/`LOWEST`: BE solo sulle gambe di quel gruppo ("mettiamo a BE le entrate più brutte"), le altre non si toccano |
 | `CHECK_AND_CLOSE_TP` | Chiudi trade con `tp_index` se ancora aperto |
+| `REDUCE_RISK` | (v2.40, Hybrid "Low risk" dopo il setup) chiude la quota `fraction` (default 0.5) di ogni gamba symbol+direction del canale; gambe al lotto minimo restano intere |
+
+`UPDATE_SL` con `close_if_crossed: true` (v2.40, Hybrid "tagliamo lo stop a -N pips"): se il prezzo è già oltre il nuovo SL la gamba si chiude a mercato invece di fallire la modifica.
 
 ### Entry range
 
@@ -127,6 +130,18 @@ Non c'è più attesa passiva del prezzo nel range.
 ### Break-even automatico
 
 Se `InpAutoBreakEvenOnTp1=true`, quando una posizione con magic `magic_base+1` chiude in profitto (TP1), sposta SL delle altre posizioni dello stesso segnale a prezzo di apertura.
+
+v2.40 — gestione dopo il TP1 per canale Hybrid (`InpPostTp1HybridGold`, `InpPostTp1HybridFx`):
+
+| Valore | Effetto |
+|--------|---------|
+| `POST_TP1_LEGACY` (default) | come ≤ 2.39: `InpAutoBreakEvenOnTp1` + `InpAutoBeTp1Tags` |
+| `POST_TP1_NONE` | nessuna gestione automatica |
+| `POST_TP1_BE` | T1 chiusa in profitto → BE sulle altre gambe |
+| `POST_TP1_TRAIL_STEP` | A: TP1 toccato → BE, TP2 → SL a TP1, TP3 → SL a TP2 |
+| `POST_TP1_TRAIL_AT` | B: SL sul TP appena toccato (TP1 → SL a TP1, TP2 → SL a TP2) |
+
+"Toccato" = massima escursione (bid per BUY, ask per SELL) di una gamba aperta del segnale oltre il TP. Se il prezzo è già rientrato oltre il nuovo SL la gamba si chiude a mercato; se è troppo vicino per uno SL legale riprova al tick successivo. Nei modi TRAIL la T1 chiusa in profitto (anche "anticipiamo il TP1") porta comunque le altre gambe a BE.
 
 ---
 

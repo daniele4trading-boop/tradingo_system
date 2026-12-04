@@ -147,6 +147,7 @@
       "name": "Hybrid | Setup Gold",
       "parser": "hybrid",
       "signal_file": "signal_ch_hybridgold.json",
+      "hybrid": {"anticipate_tp": "close_all"},
       "magic_base": 15000,
       "execution": {
         "mode": "fixed_lot",
@@ -163,6 +164,7 @@
       "name": "Hybrid | Setup Forex",
       "parser": "hybrid",
       "signal_file": "signal_ch_hybridfx.json",
+      "hybrid": {"anticipate_tp": "close_all"},
       "magic_base": 16000,
       "execution": {
         "mode": "fixed_lot",

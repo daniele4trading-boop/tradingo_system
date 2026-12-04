@@ -5,11 +5,11 @@
 //+------------------------------------------------------------------+
 #property copyright "TradinGo"
 #property link      "https://github.com/daniele4trading-boop/tradingo_system"
-#property version   "2.39"
+#property version   "2.40"
 #property description "JSON signal executor for TG TradinGo bridge"
 
 //--- unica fonte di verita' della versione: allineata a BRIDGE_VERSION
-#define EA_VERSION "2.39"
+#define EA_VERSION "2.40"
 
 #include <Trade/Trade.mqh>
 #include <Trade/PositionInfo.mqh>
@@ -129,6 +129,24 @@ input int    InpBatchWindowSec      = 120;
 // gambe dello stesso segnale, con la regola di BeTargetForPosition.
 input bool   InpAutoBreakEvenOnTp1 = true;
 input string InpAutoBeTp1Tags      = "HG,HF"; // tag canali (commento) con BE automatico
+// v2.40 gestione dopo il TP1, per canale Hybrid:
+//   LEGACY     = InpAutoBreakEvenOnTp1/InpAutoBeTp1Tags (comportamento <= 2.39)
+//   NONE       = nessuna gestione automatica
+//   BE         = T1 chiusa in profitto -> BE sulle altre gambe
+//   TRAIL_STEP = A: TP1 toccato -> BE, TP2 -> SL a TP1, TP3 -> SL a TP2
+//   TRAIL_AT   = B: SL sul TP appena toccato (TP1 -> SL a TP1, ...)
+// "Toccato" = prezzo di chiusura (bid BUY / ask SELL) oltre il TP del segnale.
+// Se il prezzo e' gia' rientrato oltre il nuovo SL la gamba si chiude a mercato.
+enum ENUM_POST_TP1_MODE
+  {
+   POST_TP1_LEGACY = 0,
+   POST_TP1_NONE = 1,
+   POST_TP1_BE = 2,
+   POST_TP1_TRAIL_STEP = 3,
+   POST_TP1_TRAIL_AT = 4
+  };
+input ENUM_POST_TP1_MODE InpPostTp1HybridGold = POST_TP1_LEGACY;
+input ENUM_POST_TP1_MODE InpPostTp1HybridFx   = POST_TP1_LEGACY;
 input ulong  InpMagicOffset        = 0;
 
 //--- v2.10 hardening / journal inputs
@@ -2091,6 +2109,7 @@ bool HandleUpdateSl(const string json)
    string symbol = ResolveSymbol(JsonGetString(json, "symbol"));
    int magicBase = JsonGetInt(json, "magic_base");
    double newSl = JsonGetNumber(json, "new_sl");
+   bool closeIfCrossed = JsonGetBool(json, "close_if_crossed");
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       if(!g_pos.SelectByIndex(i))
@@ -2099,11 +2118,63 @@ bool HandleUpdateSl(const string json)
          continue;
       if(!IsOurPosition(g_pos.Ticket(), magicBase, 5))
          continue;
+      // "Tagliamo lo stop a -60 pips" con il prezzo gia' oltre: il provider e' uscito.
+      if(closeIfCrossed && newSl > 0.0)
+        {
+         bool buy = (g_pos.PositionType() == POSITION_TYPE_BUY);
+         double mark = buy ? SymbolInfoDouble(symbol, SYMBOL_BID) : SymbolInfoDouble(symbol, SYMBOL_ASK);
+         if(mark > 0.0 && (buy ? mark <= newSl : mark >= newSl))
+           {
+            Print("[TradinGo] UPDATE_SL ", symbol, " ticket=", g_pos.Ticket(), " prezzo oltre il nuovo SL -> chiusura");
+            ClosePositionKeepMagic(g_pos.Ticket());
+            continue;
+           }
+        }
       // Lo stop che si allontana viene seguito, ma non oltre il tetto: la size
       // e' stata calcolata sul rischio precedente ("SL 4660" su un SELL con SL
       // 4656 e' gestione, un salto a 4800 moltiplicherebbe la perdita massima).
       double useSl = CapWidenedSl(symbol, newSl);
       ModifyPositionSLTP(g_pos.Ticket(), useSl, 0);
+     }
+   return true;
+  }
+
+//+------------------------------------------------------------------+
+// "Low risk" arrivato dopo il setup: chiude la quota "fraction" di ogni gamba.
+bool HandleReduceRisk(const string json)
+  {
+   string symbol = ResolveSymbol(JsonGetString(json, "symbol"));
+   string direction = JsonGetString(json, "direction");
+   int magicBase = JsonGetInt(json, "magic_base");
+   double fraction = JsonGetNumber(json, "fraction");
+   if(fraction <= 0.0 || fraction >= 1.0)
+      fraction = 0.5;
+   double minLot = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+   double step = SymbolInfoDouble(symbol, SYMBOL_VOLUME_STEP);
+   if(step <= 0.0)
+      step = 0.01;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      if(!g_pos.SelectByIndex(i))
+         continue;
+      if(g_pos.Symbol() != symbol)
+         continue;
+      if(!IsOurPosition(g_pos.Ticket(), magicBase, 5))
+         continue;
+      string pdir = (g_pos.PositionType() == POSITION_TYPE_BUY) ? "BUY" : "SELL";
+      if(direction != "" && pdir != direction)
+         continue;
+      double vol = g_pos.Volume();
+      double cut = MathFloor(vol * fraction / step + 1e-9) * step;
+      if(cut < minLot || vol - cut < minLot - 1e-9)
+        {
+         Print("[TradinGo] REDUCE_RISK ", symbol, " ticket=", g_pos.Ticket(), " volume ",
+               DoubleToString(vol, 2), " non riducibile");
+         continue;
+        }
+      if(ClosePartialKeepMagic(g_pos.Ticket(), cut))
+         Print("[TradinGo] REDUCE_RISK ", symbol, " ticket=", g_pos.Ticket(), " chiusi ",
+               DoubleToString(cut, 2), " di ", DoubleToString(vol, 2));
      }
    return true;
   }
@@ -2555,6 +2626,8 @@ bool ProcessSignalJson(const string channelFile, const string json)
       handled = HandleCheckAndBe(json);
    else if(action == "CHECK_AND_CLOSE_TP")
       handled = HandleCheckAndCloseTp(json);
+   else if(action == "REDUCE_RISK")
+      handled = HandleReduceRisk(json);
    else
       Print("[TradinGo] Unknown action: ", action);
 
@@ -3831,9 +3904,34 @@ bool AutoBeTagEnabled(const string tag)
 
 // T1 of a tracked signal closed in profit: move the remaining legs (same
 // symbol, same magic base) to break-even.
+ENUM_POST_TP1_MODE PostTp1Mode(const string tag)
+  {
+   string t = tag;
+   StringToUpper(t);
+   string hg = InpTagHybridGold;
+   string hf = InpTagHybridFx;
+   StringToUpper(hg);
+   StringToUpper(hf);
+   if(t != "" && t == hg)
+      return InpPostTp1HybridGold;
+   if(t != "" && t == hf)
+      return InpPostTp1HybridFx;
+   return POST_TP1_LEGACY;
+  }
+
+bool AutoBeAfterTp1Enabled(const string tag)
+  {
+   ENUM_POST_TP1_MODE mode = PostTp1Mode(tag);
+   if(mode == POST_TP1_NONE)
+      return false;
+   if(mode == POST_TP1_LEGACY)
+      return InpAutoBreakEvenOnTp1 && AutoBeTagEnabled(tag);
+   return true; // BE e TRAIL_*: T1 chiusa in profitto (anche "anticipiamo") -> almeno BE
+  }
+
 void AutoBreakEvenAfterTp1(const int i)
   {
-   if(!InpAutoBreakEvenOnTp1 || g_trkTpIndex[i] != 1 || !AutoBeTagEnabled(g_trkChannel[i]))
+   if(g_trkTpIndex[i] != 1 || !AutoBeAfterTp1Enabled(g_trkChannel[i]))
       return;
    double profit = ClosedPositionProfit(g_trkTicket[i]);
    if(profit <= 0.0)
@@ -3860,6 +3958,149 @@ void AutoBreakEvenAfterTp1(const int i)
          " -> BE on ", done, " leg(s)");
   }
 
+// TP del segnale ricordati per sid: le gambe chiuse al TP escono dal tracking.
+string g_ptSid[];
+double g_ptTp[];   // 3 livelli per sid (TP1..TP3), 0 = assente/runner
+int    g_ptStage[]; // ultimo TP toccato gia' applicato
+
+int PostTpSlot(const string sid)
+  {
+   for(int k = 0; k < ArraySize(g_ptSid); k++)
+      if(g_ptSid[k] == sid)
+         return k;
+   int n = ArraySize(g_ptSid);
+   ArrayResize(g_ptSid, n + 1);
+   ArrayResize(g_ptTp, (n + 1) * 3);
+   ArrayResize(g_ptStage, n + 1);
+   g_ptSid[n] = sid;
+   g_ptTp[n * 3] = 0.0;
+   g_ptTp[n * 3 + 1] = 0.0;
+   g_ptTp[n * 3 + 2] = 0.0;
+   g_ptStage[n] = 0;
+   return n;
+  }
+
+void PostTpDropUnused()
+  {
+   for(int k = ArraySize(g_ptSid) - 1; k >= 0; k--)
+     {
+      bool used = false;
+      for(int i = 0; i < ArraySize(g_trkTicket) && !used; i++)
+         used = (g_trkSignalId[i] == g_ptSid[k]);
+      if(used)
+         continue;
+      int n = ArraySize(g_ptSid) - 1;
+      g_ptSid[k] = g_ptSid[n];
+      g_ptStage[k] = g_ptStage[n];
+      for(int j = 0; j < 3; j++)
+         g_ptTp[k * 3 + j] = g_ptTp[n * 3 + j];
+      ArrayResize(g_ptSid, n);
+      ArrayResize(g_ptStage, n);
+      ArrayResize(g_ptTp, n * 3);
+     }
+  }
+
+// Nuovo SL di una gamba verso il livello; chiude se il prezzo e' gia' oltre.
+void PostTpMoveSl(const int i, const double level, const int stage)
+  {
+   ulong ticket = g_trkTicket[i];
+   if(!g_pos.SelectByTicket(ticket))
+      return;
+   string symbol = g_trkSymbol[i];
+   bool buy = (g_trkDir[i] == "BUY");
+   double curSl = g_pos.StopLoss();
+   if(curSl > 0.0 && (buy ? curSl >= level : curSl <= level))
+      return; // gia' protetta almeno quanto il livello
+   double mark = buy ? SymbolInfoDouble(symbol, SYMBOL_BID) : SymbolInfoDouble(symbol, SYMBOL_ASK);
+   if(mark <= 0.0)
+      return;
+   int dg = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   if(buy ? mark <= level : mark >= level)
+     {
+      Print("[TradinGo] POST_TP", stage, " ", g_trkChannel[i], " ", symbol, " ticket=", ticket,
+            " prezzo ", DoubleToString(mark, dg), " oltre SL ", DoubleToString(level, dg), " -> chiusura");
+      ClosePositionKeepMagic(ticket);
+      return;
+     }
+   double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   int minPts = (int)MathMax(SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL),
+                             SymbolInfoInteger(symbol, SYMBOL_TRADE_FREEZE_LEVEL)) + InpStopBufferPoints;
+   if(MathAbs(mark - level) < MathMax(minPts, 1) * point)
+      return; // troppo vicino per un SL legale: riprova al prossimo tick
+   if(g_trade.PositionModify(ticket, NormalizeDouble(level, dg), g_pos.TakeProfit()))
+      Print("[TradinGo] POST_TP", stage, " ", g_trkChannel[i], " ", symbol, " ticket=", ticket,
+            " SL -> ", DoubleToString(level, dg));
+  }
+
+void ProcessPostTpTrail()
+  {
+   int n = ArraySize(g_trkTicket);
+   for(int i = 0; i < n; i++)
+     {
+      ENUM_POST_TP1_MODE mode = PostTp1Mode(g_trkChannel[i]);
+      if((mode != POST_TP1_TRAIL_STEP && mode != POST_TP1_TRAIL_AT) || g_trkSignalId[i] == "")
+         continue;
+      int s = PostTpSlot(g_trkSignalId[i]);
+      int idx = g_trkTpIndex[i];
+      if(idx >= 1 && idx <= 3 && g_trkReqTp[i] > 0.0)
+         g_ptTp[s * 3 + idx - 1] = g_trkReqTp[i];
+     }
+   for(int s = 0; s < ArraySize(g_ptSid); s++)
+     {
+      string sid = g_ptSid[s];
+      // Massima escursione favorevole tra le gambe ancora aperte del segnale.
+      bool buy = true;
+      double best = 0.0, entry = 0.0;
+      ENUM_POST_TP1_MODE mode = POST_TP1_LEGACY;
+      for(int i = 0; i < n; i++)
+        {
+         if(g_trkSignalId[i] != sid)
+            continue;
+         buy = (g_trkDir[i] == "BUY");
+         mode = PostTp1Mode(g_trkChannel[i]);
+         double ex = buy ? g_trkMaxPrice[i] : g_trkMinPrice[i];
+         if(ex > 0.0 && (best <= 0.0 || (buy ? ex > best : ex < best)))
+            best = ex;
+         if(entry <= 0.0)
+            entry = (g_trkReqEntry[i] > 0.0) ? g_trkReqEntry[i] : g_trkFill[i];
+        }
+      if(best <= 0.0)
+         continue;
+      int stage = 0;
+      for(int j = 0; j < 3; j++)
+        {
+         double tp = g_ptTp[s * 3 + j];
+         if(tp <= 0.0 || (buy ? best < tp : best > tp))
+            break;
+         stage = j + 1;
+        }
+      if(stage == 0)
+         continue;
+      double level = 0.0;
+      if(mode == POST_TP1_TRAIL_AT)
+         level = g_ptTp[s * 3 + stage - 1];
+      else if(stage >= 2)
+         level = g_ptTp[s * 3 + stage - 2];
+      for(int i = 0; i < n; i++)
+        {
+         if(g_trkSignalId[i] != sid || g_trkTpIndex[i] <= stage)
+            continue;
+         if(!PositionSelectByTicket(g_trkTicket[i]))
+            continue;
+         if(level > 0.0)
+            PostTpMoveSl(i, level, stage);
+         else if(g_ptStage[s] < stage)
+            ApplyBreakEvenSLSignal(g_trkTicket[i], entry);
+        }
+      if(g_ptStage[s] < stage)
+        {
+         Print("[TradinGo] POST_TP", stage, " sid=", sid, " mode=", EnumToString(mode),
+               " level=", DoubleToString(level > 0.0 ? level : entry, 5));
+         g_ptStage[s] = stage;
+        }
+     }
+  }
+
 void DetectClosedPositions()
   {
    for(int i = ArraySize(g_trkTicket) - 1; i >= 0; i--)
@@ -3870,6 +4111,7 @@ void DetectClosedPositions()
       WriteJournalClose(i);
       TrackRemoveAt(i);
      }
+   PostTpDropUnused();
   }
 
 //+------------------------------------------------------------------+
@@ -4322,5 +4564,6 @@ void OnTick()
    CheckFloatingKillSwitch();
    CheckMaxHolding();
    UpdateExcursions();
+   ProcessPostTpTrail();
   }
 //+------------------------------------------------------------------+
