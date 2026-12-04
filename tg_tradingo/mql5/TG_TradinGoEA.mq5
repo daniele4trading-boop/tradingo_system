@@ -2110,6 +2110,7 @@ bool HandleUpdateSl(const string json)
    int magicBase = JsonGetInt(json, "magic_base");
    double newSl = JsonGetNumber(json, "new_sl");
    bool closeIfCrossed = JsonGetBool(json, "close_if_crossed");
+   string dir = JsonGetString(json, "direction");
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       if(!g_pos.SelectByIndex(i))
