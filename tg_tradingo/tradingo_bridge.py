@@ -593,7 +593,7 @@ GOLD_SELL_PHRASES = (
     r"ON\s+SALE", r"FOR\s+SALE", r"IN\s+VENDITA", r"A\s+LA\s+VENTA",
     r"EN\s+VENTA",
     # ES: "Venta de oro ahora en 3624 - 3632" (19/11, 02/12 non letti)
-    r"VENTA\s+DE",
+    r"VENTA\s+DE(?=\s+ORO\s+AHORA\s+(?:EN\s+)?\d)",
     # FR: il canale scrive anche "Tjrs en vente ici", "Or a vendre 4342-4350".
     r"EN\s+VENTE", r"A\s+VENDRE",
 )
@@ -1112,12 +1112,14 @@ def parser_sala_gold(text: str, ch: dict, state: BridgeState | None = None) -> d
 
     # TP — gestisce "Tp: 4768*", "Tp. 4824", "TP1: 5195", il typo "Typ: 4370"
     # e la forma ES "TP 1 - 3638" (il numero del TP non è il prezzo).
-    tp_matches = re.findall(
-        rf"{_GOLD_TP_KW}(?:\d*|\s+\d(?=\s*-))\s*[:.\-]\s*([\d.,]+)\*?", upper)
-    if not tp_matches:
-        # forma senza separatore: "TP 4080", "TP1 4069"
-        tp_matches = re.findall(rf"\b{_GOLD_TP_KW}\d*\s+([\d.,]+)\*?", upper)
-    tps        = [pf(v) for v in tp_matches]
+    # Le forme possono convivere nello stesso setup ("TP1 4429 | TP2 - 4439"):
+    # si uniscono per posizione, una sola cattura per parola TP.
+    found = {m.start(): m.group(1) for m in re.finditer(
+        rf"{_GOLD_TP_KW}(?:\d*|\s+\d(?=\s*-))\s*[:.\-]\s*([\d.,]+)\*?", upper)}
+    # forma senza separatore: "TP 4080", "TP1 4069"
+    for m in re.finditer(rf"\b{_GOLD_TP_KW}\d*\s+(\d{{3,}}[\d.,]*)\*?", upper):
+        found.setdefault(m.start(), m.group(1))
+    tps        = [pf(found[k]) for k in sorted(found)]
 
     if direction is None:
         direction = _gold_infer_direction(entry, entry_range, sl, tps)
