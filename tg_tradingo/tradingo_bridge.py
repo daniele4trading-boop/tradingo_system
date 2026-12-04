@@ -3583,6 +3583,12 @@ async def run_bridge():
                 has_direction = bool(re.search(
                     r"(BUY|SELL)\s+(?:GOLD|XAUUSD)|(?:GOLD|XAUUSD)\s+(BUY|SELL)", upper
                 ))
+                # I report del bot ("CLOSED - XAUUSD Buy …") e gli altri strumenti
+                # non sono un completamento: il parser li scarta e il pending
+                # resterebbe appeso al prossimo setup.
+                canon = _gold_canonicalize(strip_md(text).upper())
+                if _GOLD_BOT_REPORT_RE.search(canon.lstrip()) or _GOLD_OTHER_ASSET_RE.search(canon):
+                    has_direction = False
                 if has_numbers and has_direction and not bridge_state.ch2_pending_open:
                     m = re.search(
                         r"(BUY|SELL)\s+(?:GOLD|XAUUSD)|(?:GOLD|XAUUSD)\s+(BUY|SELL)", upper

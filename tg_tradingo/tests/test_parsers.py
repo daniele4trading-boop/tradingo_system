@@ -2843,3 +2843,16 @@ class TestCH2GoldBotReportsAndSpanish:
         assert sig["entry_range"] == [3624.0, 3632.0]
         assert sig["sl"] == 3637.0
         assert sig["tp_levels"] == [3614.0, 3602.0]
+
+    def test_spanish_commentary_venta_no_open(self, bridge_state: BridgeState):
+        assert parser_sala_gold("Evitamos la venta de oro", CH2, bridge_state) is None
+
+    def test_mixed_tp_forms_keep_all_targets(self, bridge_state: BridgeState):
+        text = "BUY GOLD 4425 - 4422\nSL 4415\nTP1 4429\nTP2 - 4439"
+        sig = parser_sala_gold(text, CH2, bridge_state)
+        assert sig["tp_levels"] == [4429.0, 4439.0]
+
+    def test_bot_report_regex_matches_raw_edit_text(self):
+        from tradingo_bridge import _GOLD_BOT_REPORT_RE, _gold_canonicalize
+        canon = _gold_canonicalize("🟠 CLOSED - XAUUSD Buy 🟠\nEntry: 3971.75\nExit: 3974.56".upper())
+        assert _GOLD_BOT_REPORT_RE.search(canon.lstrip())
