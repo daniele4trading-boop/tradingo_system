@@ -61,13 +61,17 @@ SL 3564                                                📊setup di rimbalzo su 
 |---|---|---|
 | `TP1 HIT 50 PIPS🔥`, `TP3 SFONDATO`, `Stoppati ragazzi`, `SL preso ❌` | resoconto: TP/SL sono già sul broker | nessuna |
 | `BE RAGAZZI`, `Mettete a BE`, `Stop a BE`, `TP2 HIT … BE ragazzi` | istruzione a tutti | `CHECK_AND_BE` con `be_price` = entry e `be_symbol_only` (EA 2.40: BE solo sul simbolo del setup, mai uno stop peggiore di quello attuale) |
-| `Be per chi vuole`, `chi vuole può mettere a BE`, `chi non vuole rischiare …`, `consigliamo … di mettere a BE`, `… se avete trade aperti` | facoltativo / consiglio | nessuna (`OPTIONAL`) |
+| `Be per chi vuole`, `chi vuole può mettere a BE`, `chi non vuole rischiare …`, `consigliamo … di mettere a BE`, `… se avete trade aperti` | facoltativo / consiglio: Daniele (05/12) li vuole sempre eseguiti | `CHECK_AND_BE` come sopra |
 | `TP1 raggiunto, spostiamo lo stop loss al prezzo di ingresso oppure chiusura totale se soddisfatti` (forex, in reply) | BE obbligatorio, chiusura facoltativa | `CHECK_AND_BE` sul simbolo del reply |
 | `CHIUDETE TUTTO`, `chiudete ora a be o quasi`, `chiudere ora a metà stop`, `chiudete adesso per chi non ha chiuso prima a TP1` | chiusura di quanto resta | `CLOSE_ALL_SYMBOL` |
 | `Chi vuole può chiudere`, `per chi vuole portare a casa profit può chiudere` | facoltativo | nessuna |
-| `USDJPY e USDCAD chiusura totale se siete ancora dentro` | chiusura su due simboli | nessuna (`MULTI_SYMBOL`, vedi domande) |
+| `USDJPY e USDCAD chiusura totale se siete ancora dentro` | chiusura su due simboli | `CLOSE_ALL_SYMBOL` con `symbols="USDJPY,USDCAD"` (EA 2.40; idem BE multi-simbolo) |
+| `chiudete le entry peggiori`, `chiudiamo la re-entry`, `BE sulle entrate più brutte` | solo una parte dei setup aperti | `CLOSE_SELECTIVE keep=…` / `CHECK_AND_BE scope=…` (stessa logica di Ivan) |
 | News (`FOMC`, `NFP`, `CPI`: "valutate se chiudere", "size ridotte") | avviso | nessuna |
 | `Ragazzi prezzo quasi a BE`, `siamo ancora sul BE` | descrittivo | nessuna |
+
+Due setup aperti sullo stesso simbolo condividono i magic `20001..`: chiusure e correzioni valgono
+per tutti e due, salvo qualificatori nel testo come sopra (scelta di Daniele, 05/12).
 
 BE e chiusure si applicano al setup in reply (reply a un setup scartato o sconosciuto: nessuna
 azione) o, senza reply, all'ultimo setup del simbolo citato (o all'ultimo in assoluto) delle

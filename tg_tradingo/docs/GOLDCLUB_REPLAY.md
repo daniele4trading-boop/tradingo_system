@@ -4,15 +4,15 @@ Generato da `tools/goldclub_replay.py` su `docs/fixtures/goldclub_history.jsonl`
 
 | Esito | Azione / motivo | N |
 |---|---|---|
-| EMESSO | CHECK_AND_BE | 5 |
+| EMESSO | CHECK_AND_BE | 10 |
+| EMESSO | CLOSE_ALL_SYMBOL | 1 |
 | EMESSO | OPEN | 24 |
 | IGNORATO | ENTRY_FIX_AFTER_OPEN | 1 |
 | IGNORATO | INFO | 43 |
 | IGNORATO | LEVELS_INCOHERENT | 2 |
 | IGNORATO | MEDIA_ONLY | 6 |
-| IGNORATO | MULTI_SYMBOL | 1 |
 | IGNORATO | NO_RECENT_SETUP | 1 |
-| IGNORATO | OPTIONAL | 6 |
+| IGNORATO | OPTIONAL | 1 |
 | IGNORATO | RESULT_SL | 11 |
 | IGNORATO | RESULT_TP | 21 |
 
@@ -38,9 +38,9 @@ Generato da `tools/goldclub_replay.py` su `docs/fixtures/goldclub_history.jsonl`
 | 759 | 2026-11-30 15:01 | TP1 HIT EURUSD🔥🔥🔥 | IGNORATO | RESULT_TP |  |
 | 760 | 2026-11-30 15:25 | XAUUSD SELL NOW 3639 /  / TP1 3634 / TP2 3629 / TP3 3623 /  / SL 3650 | EMESSO | OPEN | SELL XAUUSD @3639.0 TP=[3634.0, 3629.0, 3623.0] SL=3650.0 3x0.01 |
 | 761 | 2026-11-30 15:44 | TP1 HIT🔥🔥🔥50 pips | IGNORATO | RESULT_TP |  |
-| 762 | 2026-11-30 15:50 | EURUSD sta volando verso tp2 chi vuole può mettere a be 🚨 | IGNORATO | OPTIONAL |  |
+| 762 | 2026-11-30 15:50 | EURUSD sta volando verso tp2 chi vuole può mettere a be 🚨 | EMESSO | CHECK_AND_BE | EURUSD |
 | 763 | 2026-11-30 16:27 | TP2 HIT 100 PIPS🔥🔥🔥 | IGNORATO | RESULT_TP |  |
-| 764 | 2026-11-30 16:28 | Chi vuole può mettere a be 🚨 | IGNORATO | OPTIONAL |  |
+| 764 | 2026-11-30 16:28 | Chi vuole può mettere a be 🚨 | EMESSO | CHECK_AND_BE | XAUUSD |
 | 765 | 2026-12-01 07:35 | Buongiorno ragazzi ieri abbiamo chiuso recuperando per chi avesse holdato abbiamo raggiunt | IGNORATO | INFO |  |
 | 766 | 2026-12-01 07:36 | Buon inizio dicembre a tutti📈🔥 | IGNORATO | INFO |  |
 | 767 | 2026-12-01 08:03 | XAUUSD BUY NOW 3648 /  / TP1 3653 / TP2 3658 / TP3 3665 /  / SL 3637 | EMESSO | OPEN | BUY XAUUSD @3648.0 TP=[3653.0, 3658.0, 3665.0] SL=3637.0 3x0.01 |
@@ -72,7 +72,7 @@ Generato da `tools/goldclub_replay.py` su `docs/fixtures/goldclub_history.jsonl`
 | 793 | 2026-12-02 10:19 | running ⏳ /  / lasciamo lavorare il mercato e seguiamo gli sviluppi 💪🏻 | IGNORATO | INFO |  |
 | 794 | 2026-12-02 10:28 | TP1 HIT XAUUSD 50 PIPS🔥🔥 | IGNORATO | RESULT_TP |  |
 | 795 | 2026-12-02 10:35 | TP2 HIT XAUUSD 100PIPS🔥🔥💰💰 | IGNORATO | RESULT_TP |  |
-| 796 | 2026-12-02 10:56 | Per chi vuole su xau può mettere a BE🚨 | IGNORATO | OPTIONAL |  |
+| 796 | 2026-12-02 10:56 | Per chi vuole su xau può mettere a BE🚨 | EMESSO | CHECK_AND_BE | XAUUSD |
 | 797 | 2026-12-02 11:30 | SL preso ❌ | IGNORATO | RESULT_SL |  |
 | 798 | 2026-12-02 12:04 | dajee!!!! | IGNORATO | INFO |  |
 | 799 | 2026-12-02 12:52 | TP3 XAUUSD HIT 180 PIPS🔥🔥 | IGNORATO | RESULT_TP |  |
@@ -110,7 +110,7 @@ Generato da `tools/goldclub_replay.py` su `docs/fixtures/goldclub_history.jsonl`
 | 832 | 2026-12-03 12:37 | operazioni attualmente aperte ⏳ /  / facciamo lavorare il mercato, seguiranno aggiornament | IGNORATO | INFO |  |
 | 833 | 2026-12-03 13:18 | 👀👀👀 | IGNORATO | INFO |  |
 | 834 | 2026-12-03 13:18 | A breve news ragazzi | IGNORATO | INFO |  |
-| 835 | 2026-12-03 13:18 | Se non volete rischiare mettete a be se avete trade aperti | IGNORATO | OPTIONAL |  |
+| 835 | 2026-12-03 13:18 | Se non volete rischiare mettete a be se avete trade aperti | EMESSO | CHECK_AND_BE | USDCAD,XAUUSD,EURUSD,USDCHF |
 | 836 | 2026-12-03 13:18 | Potrebbe esserci volatilità 🚨 | IGNORATO | INFO |  |
 | 837 | 2026-12-03 13:47 | XAUUSD SELL NOW 3753 /  / TP1 3748 / TP2 3743 / TP3 3735 /  / SL 3763 | EMESSO | OPEN | SELL XAUUSD @3753.0 TP=[3748.0, 3743.0, 3735.0] SL=3763.0 3x0.01 |
 | 838 | 2026-12-03 14:01 | TP1 HIT🔥🔥🔥50 pips💰💰 | IGNORATO | RESULT_TP |  |
@@ -122,7 +122,7 @@ Generato da `tools/goldclub_replay.py` su `docs/fixtures/goldclub_history.jsonl`
 | 844 | 2026-12-03 14:50 | TP1 HIT 50 PIPS IN 2 min🔥🔥🔥 | IGNORATO | RESULT_TP |  |
 | 845 | 2026-12-03 14:53 | TP2 HIT 100 PIPS🔥🔥🔥 | IGNORATO | RESULT_TP |  |
 | 846 | 2026-12-03 14:53 | Be ragazzi | EMESSO | CHECK_AND_BE | XAUUSD |
-| 847 | 2026-12-03 15:19 | USDJPY e USDCAD / chiusura totale se siete ancora dentro  /  / mercati forex completamente | IGNORATO | MULTI_SYMBOL |  |
+| 847 | 2026-12-03 15:19 | USDJPY e USDCAD / chiusura totale se siete ancora dentro  /  / mercati forex completamente | EMESSO | CLOSE_ALL_SYMBOL | USDCAD |
 | 848 | 2026-12-04 08:30 | buongiorno a tutti, mercati forex fermi in attesa di NFP di oggi pomeriggio ,dati sul mond | IGNORATO | INFO |  |
 | 849 | 2026-12-04 10:37 | EURUSD SELL 1.08001 /  / SL 1.08187 / TP 1.07599 /  / 📊setup di continuazione | EMESSO | OPEN | SELL EURUSD @1.08001 TP=[1.07599] SL=1.08187 1x0.01 |
 | 850 | 2026-12-04 11:49 | XAUUSD BUY NOW 3654 /  / TP1 3659 / TP2 3664 / TP3 3671 /  / SL 3641 | EMESSO | OPEN | BUY XAUUSD @3654.0 TP=[3659.0, 3664.0, 3671.0] SL=3641.0 3x0.01 |
@@ -133,7 +133,7 @@ Generato da `tools/goldclub_replay.py` su `docs/fixtures/goldclub_history.jsonl`
 | 855 | 2026-12-04 15:50 | XAUUSD BUY NOW 3740 /  / TP1 3745 / TP2 3750 / TP3 3757 /  / SL 3728 | EMESSO | OPEN | BUY XAUUSD @3740.0 TP=[3745.0, 3750.0, 3757.0] SL=3728.0 3x0.01 |
 | 856 | 2026-12-04 16:03 | TP1 HIT 50 PIPS🔥🔥🔥 | IGNORATO | RESULT_TP |  |
 | 857 | 2026-12-04 16:06 | TP2 HIT 100 PIPS🔥🔥🔥 | IGNORATO | RESULT_TP |  |
-| 858 | 2026-12-04 16:09 | Chi vuole io mettere a BE🚨 | IGNORATO | OPTIONAL |  |
+| 858 | 2026-12-04 16:09 | Chi vuole io mettere a BE🚨 | EMESSO | CHECK_AND_BE | XAUUSD |
 | 859 | 2026-12-04 16:37 |  | IGNORATO | MEDIA_ONLY |  |
 | 860 | 2026-12-04 16:38 | TP3 HIT 170 PIPS🔥🔥📈📈 | IGNORATO | RESULT_TP |  |
 | 861 | 2026-12-04 16:39 |  | IGNORATO | MEDIA_ONLY |  |

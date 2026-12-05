@@ -191,7 +191,7 @@
         "fixed_lot_single": 0.01,
         "fixed_lot_per_tp": 0.01,
         "tp_levels_expected": 3,
-        "notes": "XAUUSD (TP1-3, a volte TP4/TP4 OPEN) + forex (TP1-2). Lotto per gamba 0.01: oro 3x0.01 (SL tipico 11-13$ ~ 35-40$ a setup), forex 2x0.01. Demo su Vantage (TradinGo_Local, login 24988286): aggiungere goldclub a InpChannels solo lì. Doc: docs/GOLDCLUB.md."
+        "notes": "XAUUSD (TP1-3, a volte TP4/TP4 OPEN) + forex (TP1-2). Lotto per conto dall'EA (InpLotGoldClub, per gamba): Vantage demo 0.10, FPG 0.01; 0.01 qui = fallback se InpLotGoldClub=0. InpChannels+goldclub solo sui conti che lo usano. Doc: docs/GOLDCLUB.md."
       }
     },
     {

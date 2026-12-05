@@ -111,7 +111,7 @@ def replay(rows: list[dict], ch: dict) -> list[dict]:
                                      f"TP={sig.get('tp_levels')} SL={sig.get('sl')} "
                                      f"{sig.get('trades', '')}x{sig.get('fixed_lot', '')}")
                 else:
-                    row["detail"] = f"{sig.get('symbol')}"
+                    row["detail"] = f"{sig.get('symbols') or sig.get('symbol')}"
                 row["outcome"] = "EMESSO" if ok else "SCARTATO_VALIDAZIONE"
                 row["reason"] = "" if ok else why
                 if not ok and sig["action"] == "OPEN":

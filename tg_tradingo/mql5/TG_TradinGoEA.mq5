@@ -2136,10 +2136,51 @@ bool HandleCheckAndClose(const string json)
   }
 
 //+------------------------------------------------------------------+
+// v2.40: "symbols" = elenco CSV (GOLD CLUB "USDJPY e USDCAD chiusura totale");
+// vuoto -> solo "symbol". Simboli già risolti col suffisso del broker.
+int JsonSymbolList(const string json, string &out[])
+  {
+   ArrayResize(out, 0);
+   string csv = JsonGetString(json, "symbols");
+   if(csv == "")
+      csv = JsonGetString(json, "symbol");
+   string parts[];
+   int n = StringSplit(csv, ',', parts);
+   for(int i = 0; i < n; i++)
+     {
+      string p = parts[i];
+      StringTrimLeft(p);
+      StringTrimRight(p);
+      if(p == "")
+         continue;
+      int k = ArraySize(out);
+      ArrayResize(out, k + 1);
+      out[k] = ResolveSymbol(p);
+     }
+   return ArraySize(out);
+  }
+
+bool SymbolInList(const string symbol, const string &list[])
+  {
+   for(int i = 0; i < ArraySize(list); i++)
+      if(list[i] == symbol)
+         return true;
+   return false;
+  }
+
+//+------------------------------------------------------------------+
 bool HandleCloseAllSymbol(const string json)
   {
    string symRaw = JsonGetString(json, "symbol");
    int magicBase = JsonGetInt(json, "magic_base");
+   if(JsonGetString(json, "symbols") != "")
+     {
+      string list[];
+      int n = JsonSymbolList(json, list);
+      for(int i = 0; i < n; i++)
+         CloseOurPositions(list[i], magicBase, 5);
+      return true;
+     }
    if(symRaw == "")
      {
       for(int i = PositionsTotal() - 1; i >= 0; i--)
@@ -2442,10 +2483,9 @@ bool HandleCheckAndBe(const string json)
    int magicBase = JsonGetInt(json, "magic_base");
    double signalEntry = JsonGetNumber(json, "be_price");
    string scope = JsonGetString(json, "scope");
-   // v2.40 be_symbol_only: canali multi-simbolo (GOLD CLUB) -> BE solo sul simbolo del setup.
-   string onlySymbol = "";
-   if(JsonGetBool(json, "be_symbol_only") && JsonGetString(json, "symbol") != "")
-      onlySymbol = ResolveSymbol(JsonGetString(json, "symbol"));
+   // v2.40 be_symbol_only: canali multi-simbolo (GOLD CLUB) -> BE solo su symbol/symbols.
+   string onlySymbols[];
+   bool symbolFilter = JsonGetBool(json, "be_symbol_only") && JsonSymbolList(json, onlySymbols) > 0;
    if(signalEntry > 0.0)
       Print("[TradinGo] CHECK_AND_BE be_price=", DoubleToString(signalEntry, 2),
             " (signal entry, fallback to fill if not legal)");
@@ -2458,7 +2498,7 @@ bool HandleCheckAndBe(const string json)
          continue;
       if(!IsOurPosition(g_pos.Ticket(), magicBase, 5))
          continue;
-      if(onlySymbol != "" && g_pos.Symbol() != onlySymbol)
+      if(symbolFilter && !SymbolInList(g_pos.Symbol(), onlySymbols))
          continue;
       double po = g_pos.PriceOpen();
       if(cnt == 0 || po > hi)
@@ -2484,7 +2524,7 @@ bool HandleCheckAndBe(const string json)
          continue;
       if(!IsOurPosition(g_pos.Ticket(), magicBase, 5))
          continue;
-      if(onlySymbol != "" && g_pos.Symbol() != onlySymbol)
+      if(symbolFilter && !SymbolInList(g_pos.Symbol(), onlySymbols))
          continue;
       if(equalFills)
         {

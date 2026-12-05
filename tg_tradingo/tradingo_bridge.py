@@ -3710,13 +3710,14 @@ def _parser_gold_club(text: str, ch: dict, reply_to: int | None, msg_id: int | N
         log.info(f"[{tag}] Correzione prezzo di ingresso su posizione già aperta, ignorata: {raw[:60]}")
         return None
 
-    # 4) Gestione.
+    # 4) Gestione. Daniele (05/12): i BE si eseguono sempre, anche "per chi vuole" o
+    # consigliati; le chiusure facoltative ("chi vuole può chiudere") no.
     if len(upper) > 220:
         return None
     optional = bool(_GC_OPTIONAL_RE.search(upper))
     sl_to_entry = bool(_GC_SL_TO_ENTRY_RE.search(upper))
     wants_be = sl_to_entry or (
-        bool(_GC_BE_RE.search(upper)) and not _GC_BE_DESCRIPTIVE_RE.search(upper) and not optional
+        bool(_GC_BE_RE.search(upper)) and not _GC_BE_DESCRIPTIVE_RE.search(upper)
     )
     wants_close = (
         bool(_GC_CLOSE_RE.search(upper))
@@ -3724,27 +3725,50 @@ def _parser_gold_club(text: str, ch: dict, reply_to: int | None, msg_id: int | N
         and not _GC_CLOSE_NOT_OPERATIVE_RE.search(upper)
     )
     if not (wants_be or wants_close):
-        if optional and (_GC_BE_RE.search(upper) or re.search(r"CHIUD", upper)):
-            log.info(f"[{tag}] Gestione facoltativa, nessuna azione (OPTIONAL): {raw[:60]}")
+        if optional and re.search(r"CHIUD", upper):
+            log.info(f"[{tag}] Chiusura facoltativa, nessuna azione (OPTIONAL): {raw[:60]}")
         return None
-    if wants_close and len(_gc_mentioned_symbols(upper)) > 1:
-        log.warning(f"[{tag}] Chiusura su più simboli non supportata (MULTI_SYMBOL): {raw[:60]}")
-        return None
-    target = _gc_target(tag, reply_to, sym_hint, now, GC_MGMT_MAX_SEC)
-    if target is None:
+    symbols = _gc_mentioned_symbols(upper) if reply_to is None else []
+    if reply_to is None and not symbols and re.search(
+            r"TRADE\s+APERT|POSIZIONI\s+APERT|OPERAZIONI\s+APERT|\bTUTT[OIE]\b", upper):
+        # "mettete a be se avete trade aperti" / "chiudete tutto": ogni simbolo con un setup recente.
+        recent = sorted((t for (k, _), t in _GC_TRADES.items()
+                         if k == tag and now - t["ts"] <= GC_MGMT_MAX_SEC), key=lambda x: -x["ts"])
+        symbols = list(dict.fromkeys(t["symbol"] for t in recent))
+    if len(symbols) > 1:
+        # "USDJPY e USDCAD chiusura totale": stessa azione su ogni simbolo con un setup recente.
+        targets = [t for t in (_gc_target(tag, None, sym, now, GC_MGMT_MAX_SEC) for sym in symbols) if t]
+    else:
+        t = _gc_target(tag, reply_to, sym_hint, now, GC_MGMT_MAX_SEC)
+        targets = [t] if t else []
+    if not targets:
         log.info(f"[{tag}] Gestione senza setup recente, ignorata: {raw[:60]}")
         return None
+    target = targets[0]
     base = {"symbol": target["symbol"], "direction": target["direction"],
             "magic_base": ch["magic_base"], "raw_message": raw}
+    if len(targets) > 1:
+        base["symbols"] = ",".join(t["symbol"] for t in targets)
+    sym_log = base.get("symbols", target["symbol"])
     if wants_close and not sl_to_entry:
-        log.info(f"[{tag}] CLOSE_ALL_SYMBOL {target['symbol']}: {raw[:60]}")
+        # Più setup sullo stesso simbolo condividono i magic: la chiusura vale per tutti,
+        # salvo qualificatori nel testo ("le peggiori", "la re-entry") come per Ivan.
+        keep = match_selective_close_intent(upper)
+        if keep is not None and len(targets) == 1:
+            log.info(f"[{tag}] CLOSE_SELECTIVE keep={keep} {sym_log}: {raw[:60]}")
+            return {"action": "CLOSE_SELECTIVE", "keep": keep, **base}
+        log.info(f"[{tag}] CLOSE_ALL_SYMBOL {sym_log}: {raw[:60]}")
         return {"action": "CLOSE_ALL_SYMBOL", **base}
-    # be_symbol_only: l'EA (>= 2.40) limita il BE al simbolo del setup; senza, CHECK_AND_BE
+    # be_symbol_only: l'EA (>= 2.40) limita il BE a symbol/symbols; senza, CHECK_AND_BE
     # tocca tutte le posizioni del magic (anche gli altri simboli del canale).
-    log.info(f"[{tag}] CHECK_AND_BE {target['symbol']} @ {target['entry']}: {raw[:60]}")
-    return {"action": "CHECK_AND_BE", "tp_index": 1, "be_price": target["entry"],
-            "be_symbol_only": True, **base}
-
+    sig = {"action": "CHECK_AND_BE", "tp_index": 1, "be_symbol_only": True, **base}
+    if len(targets) == 1:
+        sig["be_price"] = target["entry"]
+    scope = match_selective_be_intent(upper)
+    if scope is not None:
+        sig["scope"] = scope
+    log.info(f"[{tag}] CHECK_AND_BE {sym_log} be_price={sig.get('be_price')} scope={scope}: {raw[:60]}")
+    return sig
 
 def update_levels_safe(ch_cfg: dict, text: str) -> None:
     """Livelli dalle analisi -> CSV per TG_TradinGoLevels. Mai bloccante per i segnali."""

@@ -137,14 +137,18 @@ def test_management_be_and_close():
     assert _p("TP2 HIT💸💰🔥 BE RAGAZZI 🚨", at=600)["action"] == "CHECK_AND_BE"
     s = _valid(_p("Mettete a BE🔥🚨", at=600))
     assert (s["symbol"], s["be_price"]) == ("XAUUSD", 3575)
+    # Daniele 05/12: i BE consigliati / "per chi vuole" si eseguono sempre.
     for t in ("Be per chi vuole 🚨", "Chi vuole può mettere a BE🚨", "TP2 HIT🔥🔥 BE PER CHI VUOLE",
-              "Chi non vuole rischiare può mettere e BE🔥🚨", "Ragazzi prezzo quasi a BE",
+              "Chi non vuole rischiare può mettere e BE🔥🚨",
+              "A breve news ad alto impatto , consigliamo a chi non l ha fatto di mettere a BE 🚨🚨",
+              "Se non volete rischiare mettete a be se avete trade aperti"):
+        s = _valid(_p(t, at=650))
+        assert (s["action"], s["symbol"], s["be_price"]) == ("CHECK_AND_BE", "XAUUSD", 3575), t
+    for t in ("Ragazzi prezzo quasi a BE", "Ragazzi su questa posizione siamo ancora sul BE",
               "Chi vuole può chiudere", "CHI NON VUOLE RISCHIARE CHIUDA ORA🚨🚨",
               "TP1 HIT 50 PIPS🔥🔥🔥", "Stoppati ragazzi", "SL preso ❌",
               "Chiudiamo comunque abbondantemente in profitto dopo \n I 600 pips🔥💪🏽",
-              "Buongiorno ragazzi 💪🏽", "A breve altro setup💪🏽",
-              "A breve news ad alto impatto , consigliamo a chi non l ha fatto di mettere a BE 🚨🚨",
-              "Se non volete rischiare mettete a be se avete trade aperti"):
+              "Buongiorno ragazzi 💪🏽", "A breve altro setup💪🏽"):
         assert _p(t, at=700) is None, t
     assert _p("CHIUDETE TUTTO 🚨💰🔥", at=800)["action"] == "CLOSE_ALL_SYMBOL"
     assert _p("Ragazzi chiudete adesso per chi non ha chiuso prima a TP1 🚨", at=800)["action"] == "CLOSE_ALL_SYMBOL"
@@ -160,9 +164,33 @@ def test_forex_reply_management():
            "totale della posizione se soddisfatti del profitto generato ✅", at=600, reply_to=786)
     assert (s["action"], s["symbol"], s["be_price"], s["be_symbol_only"]) == (
         "CHECK_AND_BE", "USDJPY", 160.932, True)
-    assert _p("Per chi vuole su xau può mettere a BE🚨", at=700) is None
-    assert _p("USDJPY e USDCAD \nchiusura totale se siete ancora dentro \n\nmercati forex completamente fermi",
-              at=800) is None
+    s = _p("Per chi vuole su xau può mettere a BE🚨", at=700)
+    assert (s["action"], s["symbol"], s["be_price"]) == ("CHECK_AND_BE", "XAUUSD", 3624)
+
+
+def test_multi_symbol_close_and_be():
+    _p("USDJPY SELL 160.959 \n\nTP1 160.661 \nTP2 160.463 \n\nSL 161.100", msg_id=816)
+    _p("USDCAD BUY 1.42704 \n\nTP1 1.42944 \nTP2 1.43184 \n\nSL 1.42464", at=60, msg_id=831)
+    _p(GOLD_716, at=120, msg_id=850)
+    s = _valid(_p("USDJPY e USDCAD \nchiusura totale se siete ancora dentro \n\nmercati forex completamente fermi",
+                  at=900))
+    assert (s["action"], s["symbols"]) == ("CLOSE_ALL_SYMBOL", "USDJPY,USDCAD")
+    s = _valid(_p("USDJPY e USDCAD mettete a BE", at=950))
+    assert (s["action"], s["symbols"], s["be_symbol_only"]) == ("CHECK_AND_BE", "USDJPY,USDCAD", True)
+    assert "be_price" not in s
+    s = _valid(_p("Se non volete rischiare mettete a be se avete trade aperti", at=1000))
+    assert s["symbols"] == "XAUUSD,USDCAD,USDJPY"
+    assert _p("CHIUDETE TUTTO", at=1100)["symbols"] == "XAUUSD,USDCAD,USDJPY"
+
+
+def test_selective_close_uses_ivan_logic():
+    _p(GOLD_716, msg_id=716)
+    _p("XAUUSD BUY NOW 3580 \n\nTP1 3585 \nTP2 3590 \nTP3 3596 \n\nSL 3569", at=300, msg_id=720)
+    s = _valid(_p("Chiudete le entry peggiori ragazzi", at=600))
+    assert (s["action"], s["keep"], s["symbol"]) == ("CLOSE_SELECTIVE", "BEST", "XAUUSD")
+    assert _p("CHIUDETE TUTTO", at=650)["action"] == "CLOSE_ALL_SYMBOL"
+    s = _valid(_p("Mettiamo a BE le entrate più brutte", at=700))
+    assert (s["action"], s["scope"]) == ("CHECK_AND_BE", "WORST")
 
 
 def test_reply_to_unknown_or_rejected_setup_never_targets_last_trade():
