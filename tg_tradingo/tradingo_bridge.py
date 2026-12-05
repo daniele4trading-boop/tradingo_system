@@ -3722,7 +3722,8 @@ def _parser_gold_club(text: str, ch: dict, reply_to: int | None, msg_id: int | N
     keep = match_selective_close_intent(upper)
     # "chiudere a BE" = stop all'entry, non chiusura a mercato; "non chiudiamo …" non è un'uscita.
     # "chiudete ora a BE o quasi" invece è un'uscita immediata.
-    m_be = re.search(r"CHIUD\w*\s+(?:(\w+)\s+)?A\s+(?:BE|BREAK)\w*(\s+O\s+QUASI\b)?", upper)
+    m_be = re.search(r"CHIUD\w*\s+(?:(\w+)\s+)?A\s+(?:BE\b|BREAK\s*-?\s*EVEN\b|BREAKEVEN\b|BREAK\b)"
+                     r"(\s+(?:O\s+QUASI|ORA|ADESSO|SUBITO)\b)?", upper)
     close_at_be = bool(m_be) and m_be.group(1) not in ("ORA", "ADESSO", "SUBITO") and not m_be.group(2)
     negated = bool(re.search(r"\bNON\s+(?:\w+\s+){0,2}CHIUD", upper))
     wants_close = (
