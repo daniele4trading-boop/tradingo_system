@@ -3338,7 +3338,7 @@ def gc_reset_state() -> None:
     _GC_HYDRATED.clear()
 
 
-def _gc_hydrate(tag: str, state: BridgeState | None) -> None:
+def _gc_hydrate(tag: str, state: BridgeState | None, now: float) -> None:
     """Dopo un restart ricarica i setup aperti: l'EDIT di un setup già eseguito
     resta un UPDATE_OPEN e non diventa un secondo OPEN."""
     if state is None or tag in _GC_HYDRATED:
@@ -3346,7 +3346,8 @@ def _gc_hydrate(tag: str, state: BridgeState | None) -> None:
     _GC_HYDRATED.add(tag)
     for key, t in (getattr(state, "gc_trades", None) or {}).items():
         k_tag, _, mid = key.rpartition("|")
-        if k_tag == tag and mid.isdigit() and isinstance(t.get("ts"), (int, float)):
+        if (k_tag == tag and mid.isdigit() and isinstance(t.get("ts"), (int, float))
+                and now - t["ts"] <= GC_STATE_TTL_SEC):
             _GC_TRADES.setdefault((tag, int(mid)), dict(t))
     mine = [t for (k, _), t in _GC_TRADES.items() if k == tag]
     if mine and tag not in _GC_LAST:
@@ -3467,8 +3468,9 @@ def _gc_mentioned_symbols(upper: str) -> list[str]:
 def _gc_target(tag: str, reply_to: int | None, symbol: str | None, now: float,
                max_age: float) -> dict | None:
     if reply_to is not None:
-        # Reply a un setup scartato o sconosciuto: mai ripiegare su un altro trade.
-        return _GC_TRADES.get((tag, int(reply_to)))
+        # Reply a un setup scartato, scaduto o sconosciuto: mai ripiegare su un altro trade.
+        t = _GC_TRADES.get((tag, int(reply_to)))
+        return t if t and now - t["ts"] <= GC_STATE_TTL_SEC else None
     if symbol is not None:
         cands = [t for (k, _), t in _GC_TRADES.items() if k == tag and t["symbol"] == symbol]
         t = max(cands, key=lambda x: x["ts"], default=None)
@@ -3572,7 +3574,7 @@ def parser_gold_club(text: str, ch: dict, state: BridgeState | None = None,
                      now: float | None = None) -> dict | None:
     tag = ch.get("id", "CH_GOLDCLUB")
     now = time.time() if now is None else now
-    _gc_hydrate(tag, state)
+    _gc_hydrate(tag, state, now)
     sig = _parser_gold_club(text, ch, reply_to, msg_id, is_edit, msg_ts, now)
     if sig is not None:
         _gc_persist(tag, state, now)
@@ -3656,7 +3658,12 @@ def _parser_gold_club(text: str, ch: dict, reply_to: int | None, msg_id: int | N
 
     # 2) Setup spezzato / errore di ingresso su messaggi successivi.
     bare_px = bool(re.fullmatch(r"\W*(" + _GC_PX + r")\W*", upper))
-    if pending and not is_result and (has_levels or m_entry or bare_px):
+    pending_ok = (
+        pending is not None
+        and reply_to in (None, pending.get("msg_id"))
+        and sym_hint in (None, pending["symbol"])
+    )
+    if pending_ok and not is_result and (has_levels or m_entry or bare_px):
         sym = pending["symbol"]
         n2, p2, r2, sl2 = _gc_levels(upper, sym)
         if sl2 is None and pending.get("sl") is None and re.fullmatch(r"\W*(" + _GC_PX + r")\W*", upper):
@@ -3732,10 +3739,11 @@ def _parser_gold_club(text: str, ch: dict, reply_to: int | None, msg_id: int | N
     if wants_close and not sl_to_entry:
         log.info(f"[{tag}] CLOSE_ALL_SYMBOL {target['symbol']}: {raw[:60]}")
         return {"action": "CLOSE_ALL_SYMBOL", **base}
-    # BREAK_EVEN_PRICE e non CHECK_AND_BE: l'EA applica CHECK_AND_BE a tutte le
-    # posizioni del magic (anche agli altri simboli del canale), questo solo al simbolo.
-    log.info(f"[{tag}] BREAK_EVEN_PRICE {target['symbol']} @ {target['entry']}: {raw[:60]}")
-    return {"action": "BREAK_EVEN_PRICE", "be_price": target["entry"], **base}
+    # be_symbol_only: l'EA (>= 2.40) limita il BE al simbolo del setup; senza, CHECK_AND_BE
+    # tocca tutte le posizioni del magic (anche gli altri simboli del canale).
+    log.info(f"[{tag}] CHECK_AND_BE {target['symbol']} @ {target['entry']}: {raw[:60]}")
+    return {"action": "CHECK_AND_BE", "tp_index": 1, "be_price": target["entry"],
+            "be_symbol_only": True, **base}
 
 
 def update_levels_safe(ch_cfg: dict, text: str) -> None:

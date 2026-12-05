@@ -133,8 +133,8 @@ def test_correction_messages():
 
 def test_management_be_and_close():
     _p(GOLD_716, msg_id=716)
-    assert _p("BE RAGAZZI 🚨🚨", at=600)["action"] == "BREAK_EVEN_PRICE"
-    assert _p("TP2 HIT💸💰🔥 BE RAGAZZI 🚨", at=600)["action"] == "BREAK_EVEN_PRICE"
+    assert _p("BE RAGAZZI 🚨🚨", at=600)["action"] == "CHECK_AND_BE"
+    assert _p("TP2 HIT💸💰🔥 BE RAGAZZI 🚨", at=600)["action"] == "CHECK_AND_BE"
     s = _valid(_p("Mettete a BE🔥🚨", at=600))
     assert (s["symbol"], s["be_price"]) == ("XAUUSD", 3575)
     for t in ("Be per chi vuole 🚨", "Chi vuole può mettere a BE🚨", "TP2 HIT🔥🔥 BE PER CHI VUOLE",
@@ -158,7 +158,8 @@ def test_forex_reply_management():
     _p("XAUUSD BUY NOW 3624 \n\nTP1 3629 \nTP2 3634 \nTP3 3641 \n\nSL 3613", at=60, msg_id=788)
     s = _p("USDJPY \nTP1 raggiunto \n\nspostiamo lo stop loss al prezzo di ingresso oppure chiusura "
            "totale della posizione se soddisfatti del profitto generato ✅", at=600, reply_to=786)
-    assert (s["action"], s["symbol"], s["be_price"]) == ("BREAK_EVEN_PRICE", "USDJPY", 160.932)
+    assert (s["action"], s["symbol"], s["be_price"], s["be_symbol_only"]) == (
+        "CHECK_AND_BE", "USDJPY", 160.932, True)
     assert _p("Per chi vuole su xau può mettere a BE🚨", at=700) is None
     assert _p("USDJPY e USDCAD \nchiusura totale se siete ancora dentro \n\nmercati forex completamente fermi",
               at=800) is None
@@ -192,6 +193,23 @@ def test_open_setups_survive_restart(bridge_state):
     assert (s["action"], s["sl"]) == ("UPDATE_OPEN", 4004)
     tb.gc_forget_signal(CH, 357, reloaded)
     assert "CH_GOLDCLUB|357" not in type(bridge_state)(bridge_state.state_file).gc_trades
+
+
+def test_pending_setup_not_completed_by_reply_to_other_setup():
+    _p("USDCAD BUY 1.42651 \n\nTP1 1.42867 \nTP2 1.43000 \n\nSL 1.42510", msg_id=787)
+    assert _p("USDCHF BUY 0.84823", at=30, msg_id=790) is None          # pending, senza livelli
+    s = _p("SL 1.42550 editato", at=60, reply_to=787)
+    assert (s["action"], s["symbol"], s["sl"]) == ("UPDATE_OPEN", "USDCAD", 1.4255)
+    assert _p("USDCAD SL 1.42560 editato", at=90)["symbol"] == "USDCAD"
+
+
+def test_expired_saved_setups_are_not_reloaded(bridge_state):
+    tb.parser_gold_club(GOLD_716, CH, bridge_state, msg_id=716, msg_ts=T0, now=T0)
+    tb.gc_reset_state()
+    later = T0 + tb.GC_STATE_TTL_SEC + 60
+    reloaded = type(bridge_state)(bridge_state.state_file)
+    assert tb.parser_gold_club("CHIUDETE TUTTO", CH, reloaded, reply_to=716, now=later) is None
+    assert tb.parser_gold_club("BE RAGAZZI", CH, reloaded, now=later) is None
 
 
 def test_replay_full_history_is_consistent():
