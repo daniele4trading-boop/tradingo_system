@@ -24,6 +24,8 @@ Bridge ed EA MT5 si muovono insieme sul contratto JSON ([`EA_SPEC.md`](EA_SPEC.m
 L’EA MT4 è un consumer aggiuntivo dello stesso JSON (nessun secondo parser).
 Setup Contabo T4Trade + predisposizione path iFunds: [`MT4_T4TRADE_SETUP.md`](MT4_T4TRADE_SETUP.md).
 
+**2.40 / MT5 2.40:** canale `CH_GOLDCLUB` (GOLD CLUB ITALY VIP, parser `gold_club`, magic 20000, `signal_ch_goldclub.json`): setup oro/forex, correzioni e BE/chiusure in [`GOLDCLUB.md`](GOLDCLUB.md). EA: `InpLotGoldClub`, tag `InpTagGoldClub=GC` (riconosciuto da kill switch/DD guard), `CHECK_AND_BE` con `be_symbol_only` limitato al simbolo. Preset Vantage: `InpChannels` + `goldclub`, `InpLotGoldClub=0.10`; nuovo `TG_TradinGo_FPG_Reale_GOLDCLUB.set` (0.01). Istanza bridge `Gamehosting_FPG_MT5` predisposta disabilitata.
+
 **MT5 2.36 (Sertorio live su Vantage):** canale `sertorio` (`signal_ch_sertorio.json`, tag `SZ`, `InpLotSertorio`, `InpDdFloatSertorio`). I segnali li scrive `tools/sertorio_shadow.py` al tocco delle zone (`setups.shadow=false`, `live_instances=["Vantage"]`), non il bridge. Preset Vantage: `InpChannels` + `sertorio`, `InpLotSertorio=0.20`.
 
 **2.34 / MT5 2.35 (Hybrid):** (a) bridge: un OPEN Hybrid scartato dalla validazione (EURGBP 27/10: entry `0.73675` per refuso, TP incoerenti) viene dimenticato (`hybrid_forget_signal`), così l'EDIT correttivo del canale non è più "segnale già aperto" ma diventa `UPDATE_OPEN` e apre a mercato (con guard drift). (b) EA: `UPDATE_OPEN` annullato dal guard drift (`UPDATE_OPEN_CANCELLED`, >`InpUpdateOpenMaxDriftPctOfSl` della distanza SL) resta pendente per `InpRangeRetrySec` (300) e apre appena il prezzo rientra entro il drift massimo; scartato se tocca SL/TP1, scade o arriva un nuovo segnale sul canale (21/10 BUY 4130 e 27/10 BUY 4025: annullati a 46-48%, poi TP1/TP2). Preset Xlence e Ultima: `InpChannels` + `hybridgold,hybridfx`, `InpLotHybridGold/Fx=0.02` per gamba. Riportati in repo gli input della 2.34 che girava su Gamehosting dal 23/10 ma non erano mai arrivati su main: `InpLotIvanBtc`, `InpLotPerSignal` (lotto del preset = per segnale, diviso sulle gambe: Vantage 0.40 → 0.20 ×2 Hybrid), `lot_factor` dal JSON (`ChannelLotOverride`).
@@ -257,13 +259,14 @@ Tutti in `tg_tradingo/mql5/presets/`, si caricano da `Inputs → Load` sul chart
 
 | Preset | Conto | Guard DD | Sizing serbatoio | Canali | Note |
 |---|---|---|---|---|---|
-| `TG_TradinGo_Vantage_Demo.set` | Vantage demo (Gamehosting) | off | off | gold, forex, stark, ivan, ivanbtc | conto "misura i canali": riceve tutti i canali attivi, nessun guard altera i risultati. ORO VIP dismesso (10/2026) |
+| `TG_TradinGo_Vantage_Demo.set` | Vantage demo (Gamehosting) | off | off | gold, forex, stark, ivan, ivanbtc, hybridgold, hybridfx, sertorio, goldclub | conto "misura i canali": riceve tutti i canali attivi, nessun guard altera i risultati. ORO VIP dismesso (10/2026) |
 | `TG_TradinGo_Ultima_iFunds_Demo.set` | Ultima demo (Gamehosting) | 6%, start 10.000 → floor 9.400 | on, cap 0,05 | ivan, stark | prova delle regole iFunds; `InpMagicOffset=0` per non perdere le posizioni già aperte |
 | `TG_TradinGo_Agora_50k_Prop.set` | Agorà Funds 50k Mixed (terminale Ultima, BlueChipBroker-Server) | giornaliero 4%: blocco 3%, chiusura 3,5%; massimo 6% trailing: blocco 3%, chiusura 4,2% | off | ivan 0.01 | suffisso `.ago`; TITANY sullo stesso conto (l'equity lo include, i guard chiudono solo posizioni TG) |
 | `TG_TradinGo_iFunds_10k_dd6.set` | iFunds 10k reale | 6%, start 10.000 → floor 9.400 | on, cap 0,05 | ivan, stark | `InpMagicOffset=500000` |
 | `TG_TradinGo_iFunds_50k_dd6.set` | iFunds 50k reale | 6%, start 50.000 → floor 47.000 | on, cap 0,25 | ivan, stark | scalata dopo il 10k |
 | `TG_TradinGo_Reale_Personale.set` | conti reali personali | 10%, equity catturata al primo attach | off | ivan, stark (da scegliere) | template: lotti, suffisso simbolo e % vanno adattati al broker |
 | `TG_TradinGo_Moneta_10k.set` | Moneta Funded 10k | off | off | ivan, stark | storico: piano abbandonato, lotti fissi 0,02/0,01 |
+| `TG_TradinGo_FPG_Reale_GOLDCLUB.set` | FPG reale (Gamehosting, da aprire) | off | off | goldclub 0.01 | suffisso simbolo da impostare |
 | `TG_TradinGo_Gamehosting_Demo.set` | demo su VPS amico | off | off | tutti e 5 | usa la junction `MQL5\Files\tradingo` |
 
 Preset MT4 in `tg_tradingo/mql4/presets/`:

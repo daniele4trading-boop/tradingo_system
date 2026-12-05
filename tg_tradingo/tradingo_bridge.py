@@ -78,7 +78,7 @@ def load_config():
 
 CONFIG = load_config()
 
-BRIDGE_VERSION = "2.39"
+BRIDGE_VERSION = "2.40"
 HEARTBEAT_INTERVAL_SEC = 30
 JOURNAL_RETENTION_DAYS = 90
 
@@ -3271,6 +3271,526 @@ def parser_hybrid(text: str, ch: dict, state: BridgeState | None = None,
     return None
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# PARSER CH_GOLDCLUB — GOLD CLUB ITALY (VIP)
+# Formati e interpretazione: docs/GOLDCLUB.md, campioni in docs/fixtures/goldclub_samples.txt.
+# ─────────────────────────────────────────────────────────────────────────────
+
+_GC_CCY = ("USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD", "XAU", "XAG")
+_GC_PX = r"\d[\d ]{0,6}(?:[.,]\d+)?"
+_GC_HEADER_RE = re.compile(
+    r"\b(GOLD|[A-Z]{6})\s+(BUY|SELL)\b(?:\s+NOW\b)?(?:[ \t]*[@:]?[ \t]*(" + _GC_PX + r"))?"
+)
+_GC_TP_RE = re.compile(r"\bTP[ \t]*(\d(?!\d))?[ \t]*[:\-—=]?[ \t]*(OPEN\b|" + _GC_PX + r")")
+_GC_SL_RE = re.compile(r"(?:\bSL\b|\bSTOP[ \t]*LOSS\b|\bSTOPLOSS\b)[ \t]*[:\-—=]?[ \t]*(?:(?:EDITAT|SPOSTAT|MODIFICAT)\w*[ \t]+)?(?:A[ \t]+)?(" + _GC_PX + r")")
+_GC_SYMBOL_WORDS = {
+    "XAUUSD": r"\bXAU\w*|\bGOLD\b|\bORO\b",
+    "EURUSD": r"\bEURUSD\b|\bEUR[ \t]*USD\b|\bEURO[ \t]*DOLLARO\b",
+}
+# "per chi vuole", "chi non vuole rischiare può chiudere", "se soddisfatti":
+# scelte lasciate al singolo, non istruzioni meccaniche.
+_GC_OPTIONAL_RE = re.compile(
+    r"PER\s+CHI\s+(?:VUOLE|VOLESSE)|\bCHI\s+VUOLE\b|\bSE\s+VOLETE\b|CHI\s+NON\s+VUOLE"
+    r"|SE\s+NON\s+VOLETE|\bPU[OÒ]\s+(?:METTERE|CHIUDERE|ENTRARE)|\bVALUTATE\b"
+    r"|SE\s+SODDISFATT|\bSE\s+PREFERITE\b|\bCONSIGLI\w*|\bSE\s+AVETE\b"
+)
+_GC_BE_RE = re.compile(r"(?:^|[^A-Z])(?:BE|BREAK\s*-?\s*EVEN|BREAKEVEN)(?:$|[^A-Z])")
+_GC_BE_DESCRIPTIVE_RE = re.compile(
+    r"TORNAT\w*\s+A\s+BE|\bSUL\s+BE\b|\bIN\s+BE\b|\bBE\s+(?:HIT|PRES)|PRES\w*\s+(?:IL\s+)?BE"
+    r"|CHIUS\w*\s+A\s+BE|\bA\s+BE\s+O\s+QUASI|QUASI\s+A\s+BE"
+)
+_GC_SL_TO_ENTRY_RE = re.compile(
+    r"(?:SPOST|PORT|METT)\w*\s+(?:LO\s+)?(?:STOP(?:\s*LOSS)?|SL)\s+(?:AL|A)\s+"
+    r"(?:PREZZO\s+DI\s+(?:INGRESSO|ENTRATA)|BE\b|BREAK)"
+)
+_GC_CLOSE_RE = re.compile(
+    r"\bCHIUDETE\b|\bCHIUDERE\s+(?:ORA|ADESSO|SUBITO|TUTTO)|\bCHIUDIAMO\s+(?:ORA|ADESSO|SUBITO|TUTTO|QUI)\b"
+    r"|\bCHIUSURA\s+TOTALE\b"
+)
+_GC_CLOSE_NOT_OPERATIVE_RE = re.compile(
+    r"GIORNATA|SETTIMANA|\bIN\s+PROFIT|COMUNQUE|\bMERCAT\w*\s+(?:CHIUS|CHIUD)|\bNEWS\b|\bNFP\b|\bFOMC\b|\bCPI\b"
+)
+_GC_EDIT_WORD_RE = re.compile(
+    r"EDITAT|EDITIAMO|ERRORE|BATTITURA|CORRETT|MODIFICHIAMO|AGGIUNGO|AGGIORNIAMO|\bSEGNALE\s+EDIT"
+)
+_GC_ENTRY_FIX_RE = re.compile(
+    r"(?:ERA\s+A|INGRESSO\s+(?:A|DI|È|E')?|ENTRY\s*[:@]?)\s*(" + _GC_PX + r")|^\s*\*\s*(" + _GC_PX + r")\s*$"
+)
+_GC_FINAL_TARGET_RE = re.compile(r"TARGET\s+FINALE\s+(?:AL\s+PREZZO\s+DI\s+|A\s+)?(" + _GC_PX + r")")
+
+GC_PENDING_MAX_SEC = 5 * 60           # setup spezzato su più messaggi / refuso di ingresso
+GC_CORRECTION_MAX_SEC = 60 * 60       # correzione livelli senza reply
+GC_MGMT_MAX_SEC = 12 * 3600           # BE/chiusure riferite all'ultimo setup
+GC_EDIT_OPEN_MAX_SEC = 10 * 60        # EDIT di un setup mai visto (restart): apri solo se recente
+
+_GC_TRADES: dict[tuple[str, int], dict] = {}
+_GC_LAST: dict[str, dict] = {}
+_GC_PENDING: dict[str, dict] = {}
+_GC_HYDRATED: set[str] = set()
+GC_STATE_TTL_SEC = 24 * 3600
+_GC_STATE_KEYS = ("symbol", "direction", "entry", "sl", "tp_levels", "runner_legs", "ts")
+
+
+def gc_reset_state() -> None:
+    _GC_TRADES.clear()
+    _GC_LAST.clear()
+    _GC_PENDING.clear()
+    _GC_HYDRATED.clear()
+
+
+def _gc_hydrate(tag: str, state: BridgeState | None, now: float) -> None:
+    """Dopo un restart ricarica i setup aperti: l'EDIT di un setup già eseguito
+    resta un UPDATE_OPEN e non diventa un secondo OPEN."""
+    if state is None or tag in _GC_HYDRATED:
+        return
+    _GC_HYDRATED.add(tag)
+    for key, t in (getattr(state, "gc_trades", None) or {}).items():
+        k_tag, _, mid = key.rpartition("|")
+        if (k_tag == tag and mid.isdigit() and isinstance(t.get("ts"), (int, float))
+                and now - t["ts"] <= GC_STATE_TTL_SEC):
+            _GC_TRADES.setdefault((tag, int(mid)), dict(t))
+    mine = [t for (k, _), t in _GC_TRADES.items() if k == tag]
+    if mine and tag not in _GC_LAST:
+        _GC_LAST[tag] = max(mine, key=lambda x: x["ts"])
+
+
+def _gc_persist(tag: str, state: BridgeState | None, now: float) -> None:
+    if state is None or not hasattr(state, "set_gc_trades"):
+        return
+    keep = {k: v for k, v in state.gc_trades.items() if not k.startswith(tag + "|")}
+    for (k, mid), t in _GC_TRADES.items():
+        if k == tag and now - t["ts"] <= GC_STATE_TTL_SEC:
+            keep[f"{tag}|{mid}"] = {x: t.get(x) for x in _GC_STATE_KEYS}
+    state.set_gc_trades(keep)
+
+
+def gc_forget_signal(ch: dict, msg_id: int | None, state: BridgeState | None = None) -> None:
+    """OPEN scartato dalla validazione: l'EDIT correttivo deve poterlo riaprire."""
+    if msg_id is None:
+        return
+    tag = ch.get("id", "CH_GOLDCLUB")
+    trade = _GC_TRADES.pop((tag, int(msg_id)), None)
+    if trade is not None and _GC_LAST.get(tag) is trade:
+        _GC_LAST.pop(tag, None)
+    if trade is not None:
+        _gc_persist(tag, state, time.time())
+
+
+def _gc_symbol(token: str) -> str | None:
+    s = normalize_symbol(token)
+    if s == "XAUUSD":
+        return s
+    if len(s) == 6 and s[:3] in _GC_CCY and s[3:] in _GC_CCY and s[:3] != s[3:]:
+        return s
+    return None
+
+
+def _gc_price(token: str | None, symbol: str) -> float | None:
+    """'41 75' -> 4175 (spazio interno); se non plausibile prova il primo gruppo
+    ('3564 50' = prezzo + pips)."""
+    if not token:
+        return None
+    tok = token.strip()
+    for cand in (tok.replace(" ", ""), tok.split(" ")[0]):
+        v = pf(cand)
+        if v is None:
+            continue
+        if symbol in ("XAUUSD", "GOLD"):
+            ok = 1000 <= v <= 10000
+        elif symbol.endswith("JPY"):
+            ok = 50 <= v <= 400
+        else:
+            ok = 0.3 <= v <= 3.0
+        if ok:
+            return v
+    return None
+
+
+def _gc_levels(upper: str, symbol: str) -> tuple[dict[int, float], list[float], int, float | None]:
+    """TP numerati {n: prezzo}, TP non numerati in ordine, gambe OPEN, SL."""
+    numbered: dict[int, float] = {}
+    plain: list[float] = []
+    runner = 0
+    for idx, tok in _GC_TP_RE.findall(upper):
+        if tok.startswith("OPEN"):
+            runner = 1
+            continue
+        v = _gc_price(tok, symbol)
+        if v is None:
+            continue
+        if idx:
+            numbered.setdefault(int(idx), v)
+        else:
+            plain.append(v)
+    sl = None
+    for tok in _GC_SL_RE.findall(upper):
+        sl = _gc_price(tok, symbol)
+        if sl is not None:
+            break
+    return numbered, plain, runner, sl
+
+
+def _gc_tp_list(numbered: dict[int, float], plain: list[float]) -> list[float]:
+    return [numbered[k] for k in sorted(numbered)] + plain
+
+
+def _gc_coherent(direction: str, entry: float | None, sl: float | None, tps: list[float]) -> bool:
+    if entry is None or sl is None:
+        return False
+    if direction == "BUY":
+        return sl < entry and all(tp > entry for tp in tps)
+    return sl > entry and all(tp < entry for tp in tps)
+
+
+def _gc_mentioned_symbol(upper: str) -> str | None:
+    for m in re.finditer(r"\b[A-Z]{6}\b", upper):
+        s = _gc_symbol(m.group(0))
+        if s:
+            return s
+    for sym, pat in _GC_SYMBOL_WORDS.items():
+        if re.search(pat, upper):
+            return sym
+    return None
+
+
+def _gc_mentioned_symbols(upper: str) -> list[str]:
+    out: list[str] = []
+    for m in re.finditer(r"\b[A-Z]{6}\b", upper):
+        s = _gc_symbol(m.group(0))
+        if s and s not in out:
+            out.append(s)
+    for sym, pat in _GC_SYMBOL_WORDS.items():
+        if sym not in out and re.search(pat, upper):
+            out.append(sym)
+    return out
+
+
+def _gc_target(tag: str, reply_to: int | None, symbol: str | None, now: float,
+               max_age: float) -> dict | None:
+    if reply_to is not None:
+        # Reply a un setup scartato, scaduto o sconosciuto: mai ripiegare su un altro trade.
+        t = _GC_TRADES.get((tag, int(reply_to)))
+        return t if t and now - t["ts"] <= GC_STATE_TTL_SEC else None
+    if symbol is not None:
+        cands = [t for (k, _), t in _GC_TRADES.items() if k == tag and t["symbol"] == symbol]
+        t = max(cands, key=lambda x: x["ts"], default=None)
+    else:
+        t = _GC_LAST.get(tag)
+    if t and now - t["ts"] <= max_age:
+        return t
+    return None
+
+
+def _gc_open_signal(ch: dict, trade: dict, raw: str) -> dict:
+    return {
+        "action":      "OPEN",
+        "direction":   trade["direction"],
+        "symbol":      trade["symbol"],
+        "entry":       trade["entry"],
+        "tp_levels":   list(trade["tp_levels"]),
+        "runner_legs": trade.get("runner_legs", 0),
+        "sl":          trade["sl"],
+        # Ogni setup del canale è un trade distinto (anche stesso simbolo/verso
+        # mentre il precedente è a BE): senza allow_stack l'EA modificherebbe
+        # SL/TP delle posizioni del setup precedente.
+        "allow_stack": True,
+        "magic_base":  ch["magic_base"],
+        "raw_message": raw,
+    }
+
+
+def _gc_update_signal(ch: dict, trade: dict, raw: str) -> dict:
+    return {
+        "action":      "UPDATE_OPEN",
+        "levels_only": True,
+        "direction":   trade["direction"],
+        "symbol":      trade["symbol"],
+        "entry":       trade["entry"],
+        "tp_levels":   list(trade["tp_levels"]),
+        "runner_legs": trade.get("runner_legs", 0),
+        "sl":          trade["sl"],
+        "magic_base":  ch["magic_base"],
+        "raw_message": raw,
+    }
+
+
+def _gc_register(tag: str, trade: dict, msg_id: int | None) -> None:
+    if msg_id is not None:
+        _GC_TRADES[(tag, int(msg_id))] = trade
+    _GC_LAST[tag] = trade
+
+
+def _gc_try_open(ch: dict, cand: dict, raw: str, msg_id: int | None) -> dict | None:
+    """Apre un setup completo (entry + SL + almeno un TP) e coerente."""
+    tag = ch.get("id", "CH_GOLDCLUB")
+    tps = cand["tp_levels"]
+    if cand.get("entry") is None:
+        log.warning(f"[{tag}] Setup senza prezzo di ingresso, scartato (ENTRY_MISSING): {raw[:60]}")
+        cand["reason"] = "ENTRY_MISSING"
+        return None
+    if cand.get("sl") is None or not tps:
+        cand["reason"] = "INCOMPLETE"
+        return None
+    if not _gc_coherent(cand["direction"], cand["entry"], cand["sl"], tps):
+        log.warning(
+            f"[{tag}] Livelli incoerenti {cand['direction']} {cand['symbol']} entry={cand['entry']} "
+            f"SL={cand['sl']} TP={tps}, scartato (LEVELS_INCOHERENT): {raw[:60]}"
+        )
+        cand["reason"] = "LEVELS_INCOHERENT"
+        return None
+    cand.pop("reason", None)
+    _gc_register(tag, cand, msg_id if msg_id is not None else cand.get("msg_id"))
+    _GC_PENDING.pop(tag, None)
+    log.info(
+        f"[{tag}] OPEN {cand['direction']} {cand['symbol']} @ {cand['entry']} TP={tps}"
+        f"{' +runner' if cand.get('runner_legs') else ''} SL={cand['sl']}"
+    )
+    return _gc_open_signal(ch, cand, raw)
+
+
+def _gc_apply_levels(trade: dict, numbered: dict[int, float], plain: list[float],
+                     sl: float | None, final_tp: float | None) -> bool:
+    tps = list(trade["tp_levels"])
+    for n in sorted(numbered):
+        if 1 <= n <= len(tps):
+            tps[n - 1] = numbered[n]
+        elif n == len(tps) + 1:
+            tps.append(numbered[n])
+    if plain and not numbered and not tps:
+        tps = list(plain)
+    if final_tp is not None and tps:
+        tps[-1] = final_tp
+    changed = tps != trade["tp_levels"] or (sl is not None and sl != trade["sl"])
+    if changed:
+        trade["tp_levels"] = tps
+        if sl is not None:
+            trade["sl"] = sl
+    return changed
+
+
+def parser_gold_club(text: str, ch: dict, state: BridgeState | None = None,
+                     reply_to: int | None = None, msg_id: int | None = None,
+                     is_edit: bool = False, msg_ts: float | None = None,
+                     now: float | None = None) -> dict | None:
+    tag = ch.get("id", "CH_GOLDCLUB")
+    now = time.time() if now is None else now
+    _gc_hydrate(tag, state, now)
+    sig = _parser_gold_club(text, ch, reply_to, msg_id, is_edit, msg_ts, now)
+    if sig is not None:
+        _gc_persist(tag, state, now)
+    return sig
+
+
+def _parser_gold_club(text: str, ch: dict, reply_to: int | None, msg_id: int | None,
+                      is_edit: bool, msg_ts: float | None, now: float) -> dict | None:
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    tag = ch.get("id", "CH_GOLDCLUB")
+    msg_ts = now if msg_ts is None else msg_ts
+    upper = fold_accents(strip_md(raw).upper()).replace("—", "-")
+
+    # 1) Setup: "XAUUSD BUY NOW 4340 / TP1 .. TP3 [TP4|TP4 OPEN] / SL ..".
+    m_head = None
+    for m in _GC_HEADER_RE.finditer(upper):
+        if _gc_symbol(m.group(1)):
+            m_head = m
+            break
+    if m_head is not None:
+        symbol = _gc_symbol(m_head.group(1))
+        direction = m_head.group(2)
+        entry = _gc_price(m_head.group(3), symbol)
+        numbered, plain, runner, sl = _gc_levels(upper[m_head.end():], symbol)
+        tps = _gc_tp_list(numbered, plain)
+        runner = runner if tps else 0
+
+        known = _GC_TRADES.get((tag, int(msg_id))) if (is_edit and msg_id is not None) else None
+        if known is not None:
+            if (direction, symbol) != (known["direction"], known["symbol"]):
+                log.warning(f"[{tag}] EDIT cambia simbolo/verso di un setup aperto, ignorato: {raw[:60]}")
+                return None
+            if sl is None or not tps:
+                return None
+            if sl == known["sl"] and tps == known["tp_levels"]:
+                log.info(f"[{tag}] EDIT senza cambi di SL/TP, ignorato: {raw[:60]}")
+                return None
+            if not _gc_coherent(direction, known["entry"], sl, tps):
+                log.warning(f"[{tag}] EDIT con livelli incoerenti, ignorato: {raw[:60]}")
+                return None
+            log.info(f"[{tag}] EDIT livelli {symbol}: SL {known['sl']} -> {sl}, "
+                     f"TP {known['tp_levels']} -> {tps}")
+            known["sl"], known["tp_levels"] = sl, tps
+            return _gc_update_signal(ch, known, raw)
+
+        if is_edit and now - msg_ts > GC_EDIT_OPEN_MAX_SEC:
+            log.info(f"[{tag}] EDIT di un setup vecchio mai aperto, ignorato (EDIT_STALE): {raw[:60]}")
+            return None
+        cand = {"symbol": symbol, "direction": direction, "entry": entry, "sl": sl,
+                "tp_levels": tps, "runner_legs": runner, "ts": msg_ts, "msg_id": msg_id}
+        if sl is None or not tps:
+            if entry is not None:
+                _GC_PENDING[tag] = cand
+                log.info(f"[{tag}] Setup incompleto {direction} {symbol} @ {entry}, attendo SL/TP: {raw[:60]}")
+            return None
+        sig = _gc_try_open(ch, cand, raw, msg_id)
+        if sig is None and cand.get("reason") == "LEVELS_INCOHERENT":
+            _GC_PENDING[tag] = cand   # "errore di battitura prezzo di ingresso": correzione a seguire
+        return sig
+
+    if len(upper) > 400:
+        return None
+
+    pending = _GC_PENDING.get(tag)
+    if pending and now - pending["ts"] > GC_PENDING_MAX_SEC:
+        _GC_PENDING.pop(tag, None)
+        pending = None
+    sym_hint = _gc_mentioned_symbol(upper)
+    reply_trade = _GC_TRADES.get((tag, int(reply_to))) if reply_to is not None else None
+    probe = (
+        (pending or {}).get("symbol") or (reply_trade or {}).get("symbol") or sym_hint
+        or (_GC_LAST.get(tag) or {}).get("symbol") or "XAUUSD"
+    )
+    numbered, plain, runner, sl = _gc_levels(upper, probe)
+    m_entry = _GC_ENTRY_FIX_RE.search(upper)
+    m_final = _GC_FINAL_TARGET_RE.search(upper)
+    has_levels = bool(numbered or plain or sl is not None or m_final)
+    is_result = bool(re.search(r"\bHIT\b|RAGGIUNT|SFONDAT|PRES[OA]\b|STOPPAT|SFIORAT", upper))
+
+    # 2) Setup spezzato / errore di ingresso su messaggi successivi.
+    bare_px = bool(re.fullmatch(r"\W*(" + _GC_PX + r")\W*", upper))
+    pending_ok = (
+        pending is not None
+        and reply_to in (None, pending.get("msg_id"))
+        and sym_hint in (None, pending["symbol"])
+    )
+    if pending_ok and not is_result and (has_levels or m_entry or bare_px):
+        sym = pending["symbol"]
+        n2, p2, r2, sl2 = _gc_levels(upper, sym)
+        if sl2 is None and pending.get("sl") is None and re.fullmatch(r"\W*(" + _GC_PX + r")\W*", upper):
+            sl2 = _gc_price(upper.strip(" \t\n*-"), sym)   # "Sl" e il prezzo nel messaggio dopo
+        if m_entry:
+            e = _gc_price(m_entry.group(1) or m_entry.group(2), sym)
+            if e is not None:
+                pending["entry"] = e
+        for k, v in n2.items():
+            if 1 <= k <= len(pending["tp_levels"]):
+                pending["tp_levels"][k - 1] = v
+            elif k == len(pending["tp_levels"]) + 1:
+                pending["tp_levels"].append(v)
+        if p2 and not n2:
+            pending["tp_levels"].extend(p2)
+        if sl2 is not None:
+            pending["sl"] = sl2
+        pending["runner_legs"] = pending.get("runner_legs", 0) or r2
+        sig = _gc_try_open(ch, pending, raw, pending.get("msg_id"))
+        if sig is None:
+            log.info(f"[{tag}] Setup {pending['symbol']} ancora incompleto/incoerente, attendo: {raw[:60]}")
+        return sig
+
+    # 3) Correzioni di un setup aperto: "Editato Tp1 3971 Tp2 3967", "SL 4004 editato",
+    #    "Errore di battitura tp3 3589", "modifichiamo il target finale al prezzo di 159.955".
+    if has_levels and not is_result:
+        corr_age = GC_CORRECTION_MAX_SEC if (_GC_EDIT_WORD_RE.search(upper) or reply_to) else GC_PENDING_MAX_SEC
+        target = _gc_target(tag, reply_to, sym_hint, now, corr_age)
+        if target is not None:
+            symbol = target["symbol"]
+            n2, p2, _, sl2 = _gc_levels(upper, symbol)
+            final_tp = _gc_price(m_final.group(1), symbol) if m_final else None
+            before = (target["sl"], list(target["tp_levels"]))
+            if not _gc_apply_levels(target, n2, p2, sl2, final_tp):
+                return None
+            if not _gc_coherent(target["direction"], target["entry"], target["sl"], target["tp_levels"]):
+                target["sl"], target["tp_levels"] = before
+                log.warning(f"[{tag}] Correzione livelli incoerente, ignorata: {raw[:60]}")
+                return None
+            log.info(f"[{tag}] Correzione {symbol}: SL {before[0]} -> {target['sl']}, "
+                     f"TP {before[1]} -> {target['tp_levels']}")
+            return _gc_update_signal(ch, target, raw)
+    if m_entry and not has_levels:
+        log.info(f"[{tag}] Correzione prezzo di ingresso su posizione già aperta, ignorata: {raw[:60]}")
+        return None
+
+    # 4) Gestione. Daniele (05/12): i BE si eseguono sempre, anche "per chi vuole" o
+    # consigliati; le chiusure facoltative ("chi vuole può chiudere") no.
+    if len(upper) > 220:
+        return None
+    optional = bool(_GC_OPTIONAL_RE.search(upper))
+    sl_to_entry = bool(_GC_SL_TO_ENTRY_RE.search(upper))
+    wants_be = sl_to_entry or (
+        bool(_GC_BE_RE.search(upper)) and not _GC_BE_DESCRIPTIVE_RE.search(upper)
+    )
+    keep = match_selective_close_intent(upper)
+    # "chiudere a BE" = stop all'entry, non chiusura a mercato; "non chiudiamo …" non è un'uscita.
+    # "chiudete ora a BE o quasi" invece è un'uscita immediata.
+    m_be = re.search(r"CHIUD\w*\s+(?:(\w+)\s+)?A\s+(?:BE\b|BREAK\s*-?\s*EVEN\b|BREAKEVEN\b|BREAK\b)"
+                     r"([ \t]+(?:ORA|ADESSO|SUBITO)\b|\s+O\s+QUASI\b)?", upper)
+    close_at_be = bool(m_be) and m_be.group(1) not in ("ORA", "ADESSO", "SUBITO") and not m_be.group(2)
+    negated = bool(re.search(r"\bNON\s+(?:\w+\s+){0,2}CHIUD", upper))
+    wants_close = (
+        (bool(_GC_CLOSE_RE.search(upper)) or keep is not None)
+        and not optional
+        and not close_at_be
+        and not negated
+        and not _GC_CLOSE_NOT_OPERATIVE_RE.search(upper)
+    )
+    if not (wants_be or wants_close):
+        if optional and re.search(r"CHIUD", upper):
+            log.info(f"[{tag}] Chiusura facoltativa, nessuna azione (OPTIONAL): {raw[:60]}")
+        return None
+    symbols = _gc_mentioned_symbols(upper) if reply_to is None else []
+    if reply_to is None and not symbols and re.search(
+            r"TRADE\s+APERT|POSIZIONI\s+APERT|OPERAZIONI\s+APERT|\bTUTT[OIE]\b", upper):
+        # "mettete a be se avete trade aperti" / "chiudete tutto": ogni simbolo con un setup recente.
+        recent = sorted((t for (k, _), t in _GC_TRADES.items()
+                         if k == tag and now - t["ts"] <= GC_MGMT_MAX_SEC), key=lambda x: -x["ts"])
+        symbols = list(dict.fromkeys(t["symbol"] for t in recent))
+    if len(symbols) > 1:
+        # "USDJPY e USDCAD chiusura totale": stessa azione su ogni simbolo con un setup recente.
+        targets = [t for t in (_gc_target(tag, None, sym, now, GC_MGMT_MAX_SEC) for sym in symbols) if t]
+    else:
+        t = _gc_target(tag, reply_to, sym_hint, now, GC_MGMT_MAX_SEC)
+        targets = [t] if t else []
+    if not targets:
+        log.info(f"[{tag}] Gestione senza setup recente, ignorata: {raw[:60]}")
+        return None
+    target = targets[0]
+    base = {"symbol": target["symbol"], "direction": target["direction"],
+            "magic_base": ch["magic_base"], "raw_message": raw}
+    if len(targets) > 1:
+        base["symbols"] = ",".join(t["symbol"] for t in targets)
+    sym_log = base.get("symbols", target["symbol"])
+    if wants_close and not sl_to_entry:
+        # Più setup sullo stesso simbolo condividono i magic: la chiusura vale per tutti,
+        # salvo qualificatori nel testo ("le peggiori", "la re-entry") come per Ivan.
+        if keep is None and match_selective_be_intent(upper) is not None \
+                and not re.search(r"\bANCHE\b|\bTUTT[OIE]\b", upper):
+            # "chiudete ora solo le entrate più brutte": selettiva che il matcher di chiusura non
+            # riconosce; chiudere tutto chiuderebbe anche le entry da lasciare.
+            log.warning(f"[{tag}] Chiusura selettiva non riconosciuta, ignorata: {raw[:60]}")
+            return None
+        if keep is not None:
+            if len(targets) > 1:
+                log.warning(f"[{tag}] Chiusura selettiva su più simboli ({sym_log}), ambigua: ignorata: {raw[:60]}")
+                return None
+            log.info(f"[{tag}] CLOSE_SELECTIVE keep={keep} {sym_log}: {raw[:60]}")
+            return {"action": "CLOSE_SELECTIVE", "keep": keep, **base}
+        log.info(f"[{tag}] CLOSE_ALL_SYMBOL {sym_log}: {raw[:60]}")
+        return {"action": "CLOSE_ALL_SYMBOL", **base}
+    # be_symbol_only: l'EA (>= 2.40) limita il BE a symbol/symbols; senza, CHECK_AND_BE
+    # tocca tutte le posizioni del magic (anche gli altri simboli del canale).
+    sig = {"action": "CHECK_AND_BE", "tp_index": 1, "be_symbol_only": True, **base}
+    if len(targets) == 1:
+        sig["be_price"] = target["entry"]
+    scope = match_selective_be_intent(upper)
+    if scope is not None:
+        if len(targets) > 1:
+            # L'EA ordina le entry di tutti i simboli insieme: su più simboli lo scope è ambiguo.
+            log.warning(f"[{tag}] BE selettivo su più simboli ({sym_log}), ambiguo: ignorato: {raw[:60]}")
+            return None
+        sig["scope"] = scope
+    log.info(f"[{tag}] CHECK_AND_BE {sym_log} be_price={sig.get('be_price')} scope={scope}: {raw[:60]}")
+    return sig
+
 def update_levels_safe(ch_cfg: dict, text: str) -> None:
     """Livelli dalle analisi -> CSV per TG_TradinGoLevels. Mai bloccante per i segnali."""
     lv_cfg = CONFIG.get("levels") or {}
@@ -3296,6 +3816,7 @@ PARSERS = {
     "ivan_vip":   parser_ivan_vip,
     "ivan_btc":   parser_ivan_btc,
     "hybrid":     parser_hybrid,
+    "gold_club":  parser_gold_club,
     "placeholder": lambda _t, _c: None,
     "sertorio_zones": lambda _t, _c: None,  # analisi -> zone/setup shadow, nessun segnale
 }
@@ -3582,6 +4103,15 @@ async def run_bridge():
                         msg_id=getattr(event.message, "id", None),
                         is_edit=is_edit,
                     )
+                elif ch_cfg["parser"] == "gold_club":
+                    msg_date = getattr(event.message, "date", None)
+                    signal = parser(
+                        text, ch_cfg, bridge_state,
+                        reply_to=getattr(event.message, "reply_to_msg_id", None),
+                        msg_id=getattr(event.message, "id", None),
+                        is_edit=is_edit,
+                        msg_ts=msg_date.timestamp() if msg_date else None,
+                    )
                 elif ch_cfg["parser"] in (
                     "sala_gold", "sala_oro", "sala_vip", "sala_stark", "ivan_vip"
                 ):
@@ -3711,6 +4241,8 @@ async def run_bridge():
                 elif (ch_cfg["parser"] == "hybrid" and signal.get("action") in ("OPEN", "UPDATE_OPEN")
                       and not signal.get("levels_only")):
                     hybrid_forget_signal(ch_cfg, message_id)
+                elif (ch_cfg["parser"] == "gold_club" and signal.get("action") == "OPEN"):
+                    gc_forget_signal(ch_cfg, message_id, bridge_state)
             else:
                 outcome = "IGNORED_PATTERN" if matched_ignore else "UNPARSED"
                 append_bridge_event(CONFIG, {
