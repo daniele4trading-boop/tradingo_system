@@ -3723,7 +3723,7 @@ def _parser_gold_club(text: str, ch: dict, reply_to: int | None, msg_id: int | N
     # "chiudere a BE" = stop all'entry, non chiusura a mercato; "non chiudiamo …" non è un'uscita.
     # "chiudete ora a BE o quasi" invece è un'uscita immediata.
     m_be = re.search(r"CHIUD\w*\s+(?:(\w+)\s+)?A\s+(?:BE\b|BREAK\s*-?\s*EVEN\b|BREAKEVEN\b|BREAK\b)"
-                     r"([ \t]+(?:O[ \t]+QUASI|ORA|ADESSO|SUBITO)\b)?", upper)
+                     r"([ \t]+(?:ORA|ADESSO|SUBITO)\b|\s+O\s+QUASI\b)?", upper)
     close_at_be = bool(m_be) and m_be.group(1) not in ("ORA", "ADESSO", "SUBITO") and not m_be.group(2)
     negated = bool(re.search(r"\bNON\s+(?:\w+\s+){0,2}CHIUD", upper))
     wants_close = (
@@ -3762,7 +3762,8 @@ def _parser_gold_club(text: str, ch: dict, reply_to: int | None, msg_id: int | N
     if wants_close and not sl_to_entry:
         # Più setup sullo stesso simbolo condividono i magic: la chiusura vale per tutti,
         # salvo qualificatori nel testo ("le peggiori", "la re-entry") come per Ivan.
-        if keep is None and match_selective_be_intent(upper) is not None:
+        if keep is None and match_selective_be_intent(upper) is not None \
+                and not re.search(r"\bANCHE\b|\bTUTT[OIE]\b", upper):
             # "chiudete ora solo le entrate più brutte": selettiva che il matcher di chiusura non
             # riconosce; chiudere tutto chiuderebbe anche le entry da lasciare.
             log.warning(f"[{tag}] Chiusura selettiva non riconosciuta, ignorata: {raw[:60]}")
