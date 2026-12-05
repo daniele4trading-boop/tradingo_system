@@ -1,0 +1,186 @@
+"""Parser ``gold_club`` (GOLD CLUB ITALY VIP). Messaggi reali da
+``docs/fixtures/goldclub_history.jsonl`` (numero = message id)."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+import tradingo_bridge as tb
+from bridge_core import apply_lot_rules, validate_signal
+
+ROOT = Path(__file__).resolve().parents[1]
+CH = {
+    "id": "CH_GOLDCLUB",
+    "magic_base": 20000,
+    "execution": {"fixed_lot_single": 0.01, "fixed_lot_per_tp": 0.01, "tp_levels_expected": 3},
+}
+T0 = 1_796_000_000.0
+
+
+@pytest.fixture(autouse=True)
+def _reset():
+    tb.gc_reset_state()
+    yield
+    tb.gc_reset_state()
+
+
+def _p(text, at=0.0, **kw):
+    kw.setdefault("msg_ts", T0 + at)
+    return tb.parser_gold_club(text, CH, None, now=T0 + at, **kw)
+
+
+def _valid(sig):
+    sig = apply_lot_rules(dict(sig), CH)
+    ok, why = validate_signal(sig)
+    assert ok, why
+    return sig
+
+
+GOLD_716 = "XAUUSD BUY NOW 3575 \n\nTP1 3580 \nTP2 3585 \nTP3 3591 \n\nSL 3564"
+
+
+def test_gold_setup_three_tp():
+    s = _p(GOLD_716, msg_id=716)
+    assert (s["action"], s["direction"], s["symbol"]) == ("OPEN", "BUY", "XAUUSD")
+    assert (s["entry"], s["tp_levels"], s["sl"], s["magic_base"]) == (3575, [3580, 3585, 3591], 3564, 20000)
+    assert s["allow_stack"] is True
+    v = _valid(s)
+    assert (v["trades"], v["fixed_lot"]) == (3, 0.01)
+
+
+def test_gold_variants_tp4_open_question_sl_dash_and_unnumbered_tp():
+    s = _p("XAUUSD BUY 3650 \n\nTP1 3655 \nTP2 3659 \nTP3 3665 \nTP4 OPEN \n\n?SL 3638", msg_id=756)
+    assert (s["tp_levels"], s["runner_legs"], s["sl"]) == ([3655, 3659, 3665], 1, 3638)
+    s = _p("XAUUSD BUY NOW 4115\n\nTP 4130\nTP 4140\nTP 4150 \n\nSL 4108", msg_id=1)
+    assert (s["entry"], s["tp_levels"], s["sl"]) == (4115, [4130, 4140, 4150], 4108)
+    s = _p("XAUUSD SELL NOW 4170\n\nTP1 41 65\nTP2 41 60\n\nSL — 4182", msg_id=2)
+    assert (s["tp_levels"], s["sl"]) == ([4165, 4160], 4182)
+    s = _p("XAUUSD SELL NOW 4040\n\nTP1 4035\nTP2 4030\n\nSTOP LOSS 4052", msg_id=3)
+    assert s["sl"] == 4052
+
+
+def test_forex_setups():
+    s = _p("USDCAD SELL 1.42490 \n\nTP1 1.42377 \nTP2 1.42263 \n\nSL 1.42613 \n\n 📊setup di rimbalzo su resistenza", msg_id=782)
+    assert (s["symbol"], s["direction"], s["entry"], s["tp_levels"], s["sl"]) == (
+        "USDCAD", "SELL", 1.4249, [1.42377, 1.42263], 1.42613)
+    _valid(s)
+    s = _p("EURUSD SELL 1.08001 \n\nSL 1.08187 \nTP 1.07599 \n\n 📊setup di continuazione", msg_id=849)
+    assert (s["tp_levels"], s["sl"]) == ([1.07599], 1.08187)
+    s = _p("USDJPY BUY 160.932 \n\nTP1 161.205 \nTP2 161.481 \n\nSL 160.657", msg_id=786)
+    assert s["entry"] == 160.932 and s["tp_levels"] == [161.205, 161.481]
+
+
+def test_incoherent_and_incomplete_setups_discarded():
+    # 816: SL uguale all'entry; 774: refuso sul prezzo di ingresso (SL sopra entry su BUY)
+    assert _p("USDJPY SELL 160.859 \n\nTP1 160.661 \nTP2 160.463 \n\nSL 160.859", msg_id=816) is None
+    assert _p("XAUUSD BUY NOW 3599 \n\nTP1 3619 \nTP2 3624 \nTP3 3631 \n\nSL 3603", msg_id=774) is None
+    assert _p("Era a 3609 prezzo di ingresso", at=12 * 60) is None   # troppo tardi: nessuna apertura
+    tb.gc_reset_state()
+    assert _p("XAUUSD BUY NOW 3599 \n\nTP1 3619 \nTP2 3624 \nTP3 3631 \n\nSL 3603", msg_id=774) is None
+    s = _p("Era a 3609 prezzo di ingresso", at=120)
+    assert (s["action"], s["entry"], s["sl"]) == ("OPEN", 3609, 3603)
+    # 75: BUY NOW senza prezzo
+    assert _p("XAUUSD BUY NOW \n\nTP1 4195 \nTP2  4206\nTP3  open\n\nSL — 4160", msg_id=75) is None
+
+
+def test_split_setup_over_several_messages():
+    assert _p("XAUUSD SELL NOW 3996", msg_id=496) is None
+    assert _p("Tp1 3991", at=10) is None
+    assert _p("Tp2 3987", at=40) is None
+    s = _p("SL 4004", at=60)
+    assert (s["action"], s["entry"], s["tp_levels"], s["sl"]) == ("OPEN", 3996, [3991, 3987], 4004)
+    tb.gc_reset_state()
+    assert _p("XAUUSD SELL NOW 4010 \n\nTP1 4005 \nTP2 4000 \nTP3 3995 \n\nSl", msg_id=491) is None
+    s = _p("4020", at=5)
+    assert (s["tp_levels"], s["sl"]) == ([4005, 4000, 3995], 4020)
+
+
+def test_split_setup_expires():
+    assert _p("XAUUSD SELL NOW 3996", msg_id=496) is None
+    assert _p("SL 4004 \nTp1 3991", at=6 * 60) is None
+
+
+def test_edit_of_open_setup_updates_levels_only():
+    t = "XAUUSD SELL NOW 3989\n\nTP1 3984\nTP2 3979\nTP3 3972\n\nSL 4002"
+    assert _p(t, msg_id=357)["action"] == "OPEN"
+    assert _p(t, at=60, msg_id=357, is_edit=True) is None
+    s = _p(t.replace("4002", "4004"), at=90, msg_id=357, is_edit=True)
+    assert (s["action"], s["levels_only"], s["sl"]) == ("UPDATE_OPEN", True, 4004)
+    _valid(s)
+
+
+def test_edit_of_unknown_setup_opens_only_if_recent():
+    t = GOLD_716
+    assert _p(t, at=3 * 3600, msg_id=9, is_edit=True, msg_ts=T0) is None      # dopo restart
+    assert _p(t, at=120, msg_id=10, is_edit=True, msg_ts=T0)["action"] == "OPEN"  # naked -> completo
+
+
+def test_correction_messages():
+    _p("XAUUSD SELL NOW 3976\n\nTP1 3975\nTP2 3969\nTP3 3964\nTP4 3960\n\nSL 3989", msg_id=348)
+    s = _p("Editato \nTp1 3971 \nTp2 3967", at=120)
+    assert (s["action"], s["tp_levels"], s["sl"]) == ("UPDATE_OPEN", [3971, 3967, 3964, 3960], 3989)
+    s = _p("SL 3992 editato", at=200)
+    assert s["sl"] == 3992
+    s = _p("Stop loss editato a 3990", at=300)
+    assert s["sl"] == 3990
+    _p("USDJPY SELL 160.959 \n\nTP1 160.661 \nTP2 160.463 \n\nSL 161.100", msg_id=816)
+    s = _p("USDJPY modifichiamo il target finale al prezzo di 159.955", at=400)
+    assert (s["symbol"], s["tp_levels"]) == ("USDJPY", [160.661, 159.955])
+
+
+def test_management_be_and_close():
+    _p(GOLD_716, msg_id=716)
+    assert _p("BE RAGAZZI 🚨🚨", at=600)["action"] == "CHECK_AND_BE"
+    assert _p("TP2 HIT💸💰🔥 BE RAGAZZI 🚨", at=600)["action"] == "CHECK_AND_BE"
+    assert _p("Mettete a BE🔥🚨", at=600)["be_price"] == 3575
+    for t in ("Be per chi vuole 🚨", "Chi vuole può mettere a BE🚨", "TP2 HIT🔥🔥 BE PER CHI VUOLE",
+              "Chi non vuole rischiare può mettere e BE🔥🚨", "Ragazzi prezzo quasi a BE",
+              "Chi vuole può chiudere", "CHI NON VUOLE RISCHIARE CHIUDA ORA🚨🚨",
+              "TP1 HIT 50 PIPS🔥🔥🔥", "Stoppati ragazzi", "SL preso ❌",
+              "Chiudiamo comunque abbondantemente in profitto dopo \n I 600 pips🔥💪🏽",
+              "Buongiorno ragazzi 💪🏽", "A breve altro setup💪🏽"):
+        assert _p(t, at=700) is None, t
+    assert _p("CHIUDETE TUTTO 🚨💰🔥", at=800)["action"] == "CLOSE_ALL_SYMBOL"
+    assert _p("Ragazzi chiudete adesso per chi non ha chiuso prima a TP1 🚨", at=800)["action"] == "CLOSE_ALL_SYMBOL"
+    assert _p("Ragazzi per chi fosse entrato chiudere ora a metà stop perché non ci è piaciuta reazione 🚨",
+              at=800)["action"] == "CLOSE_ALL_SYMBOL"
+    assert _p("BE RAGAZZI", at=13 * 3600) is None   # nessun setup recente
+
+
+def test_forex_reply_management():
+    _p("USDJPY BUY 160.932 \n\nTP1 161.205 \nTP2 161.481 \n\nSL 160.657", msg_id=786)
+    _p("XAUUSD BUY NOW 3624 \n\nTP1 3629 \nTP2 3634 \nTP3 3641 \n\nSL 3613", at=60, msg_id=788)
+    s = _p("USDJPY \nTP1 raggiunto \n\nspostiamo lo stop loss al prezzo di ingresso oppure chiusura "
+           "totale della posizione se soddisfatti del profitto generato ✅", at=600, reply_to=786)
+    assert (s["action"], s["symbol"], s["be_price"]) == ("CHECK_AND_BE", "USDJPY", 160.932)
+    assert _p("Per chi vuole su xau può mettere a BE🚨", at=700) is None
+    assert _p("USDJPY e USDCAD \nchiusura totale se siete ancora dentro \n\nmercati forex completamente fermi",
+              at=800) is None
+
+
+def test_replay_full_history_is_consistent():
+    sys.path.insert(0, str(ROOT / "tools"))
+    import goldclub_replay as gr
+
+    rows = [json.loads(x) for x in (ROOT / "docs/fixtures/goldclub_history.jsonl").read_text(encoding="utf-8").splitlines()]
+    rows.sort(key=lambda r: r["date"])
+    res = gr.replay(rows, gr._channel_cfg())
+    assert len(res) == len(rows)
+    assert not [r for r in res if r["outcome"] == "SCARTATO_VALIDAZIONE"]
+    week = [r for r in res if "2026-11-28" <= r["date"][:10] <= "2026-12-04"]
+    assert sum(r["action"] == "OPEN" for r in week) == 24
+    assert sum(r["action"] == "OPEN" for r in res) >= 155
+
+
+def test_config_example_goldclub(channel_configs, tg_root):
+    ch = channel_configs["CH_GOLDCLUB"]
+    assert (ch["parser"], ch["telegram_id"], ch["signal_file"]) == ("gold_club", -1004374612489, "signal_ch_goldclub.json")
+    bases = [c["magic_base"] for c in channel_configs.values()]
+    assert bases.count(20000) == 1 and ch["magic_base"] % 1000 == 0
+    assert "gold_club" in tb.PARSERS
+    cfg = json.loads((tg_root / "tradingo_config.example.json").read_text(encoding="utf-8"))
+    fpg = next(i for i in cfg["mt5_instances"] if i["name"] == "Gamehosting_FPG_MT5")
+    assert fpg["enabled"] is False

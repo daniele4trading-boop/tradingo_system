@@ -23,6 +23,12 @@
       "notes": "MT4 T4Trade reale — stessi JSON; EA mql4/TG_TradinGoEA.mq4. Abilita su Contabo."
     },
     {
+      "name": "Gamehosting_FPG_MT5",
+      "enabled": false,
+      "signals_path": "C:\\Users\\Administrator\\AppData\\Roaming\\MetaQuotes\\Terminal\\<FPG_DATA_DIR>\\MQL5\\Files",
+      "notes": "Futuro conto reale FPG su Gamehosting (non ancora aperto): sostituire <FPG_DATA_DIR> con l'hash della data dir del terminale, abilitare solo dopo ok di Daniele; EA InpChannels=goldclub."
+    },
+    {
       "name": "Contabo_iFunds_MT5",
       "enabled": false,
       "signals_path": "C:\\Users\\Administrator\\AppData\\Roaming\\MetaQuotes\\Terminal\\2CF3572F498D78B167929E1A97715940\\MQL5\\Files\\tradingo",
@@ -170,6 +176,22 @@
         "fixed_lot_per_tp": 0.01,
         "tp_levels_expected": 2,
         "notes": "Segnali a mercato forex multi-pair. Gestione via reply al segnale. Solo Vantage."
+      }
+    },
+    {
+      "id": "CH_GOLDCLUB",
+      "enabled": true,
+      "telegram_id": -1004374612489,
+      "name": "GOLD CLUB ITALY (VIP)",
+      "parser": "gold_club",
+      "signal_file": "signal_ch_goldclub.json",
+      "magic_base": 20000,
+      "execution": {
+        "mode": "fixed_lot",
+        "fixed_lot_single": 0.01,
+        "fixed_lot_per_tp": 0.01,
+        "tp_levels_expected": 3,
+        "notes": "XAUUSD (TP1-3, a volte TP4/TP4 OPEN) + forex (TP1-2). Lotto per gamba 0.01: oro 3x0.01 (SL tipico 11-13$ ~ 35-40$ a setup), forex 2x0.01. Demo su Vantage (TradinGo_Local, login 24988286): aggiungere goldclub a InpChannels solo lì. Doc: docs/GOLDCLUB.md."
       }
     },
     {
