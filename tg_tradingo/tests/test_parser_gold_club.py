@@ -199,6 +199,8 @@ def test_selective_close_uses_ivan_logic():
     assert _p("Chiudete ora a BE o quasi", at=900)["action"] == "CLOSE_ALL_SYMBOL"
     assert _p("Chiudete a BE ora", at=910)["action"] == "CLOSE_ALL_SYMBOL"
     assert _p("Chiudete a break even o quasi", at=920)["action"] == "CLOSE_ALL_SYMBOL"
+    assert _p("Chiudete a BE\nOra lasciate correre", at=930)["action"] == "CHECK_AND_BE"
+    assert _p("Chiudete a BE ora solo le entrate più brutte", at=940) is None
     s = _valid(_p("Chiudete a BE le entry più alte. Ora lasciate correre le altre", at=950))
     assert s["action"] == "CHECK_AND_BE"
 
