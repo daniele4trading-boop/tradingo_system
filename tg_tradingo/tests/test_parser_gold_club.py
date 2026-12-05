@@ -196,6 +196,7 @@ def test_selective_close_uses_ivan_logic():
     assert _p("Non chiudiamo la re-entry, lasciamo correre", at=800) is None
     s = _valid(_p("Chiudete a BE le entry più alte", at=850))
     assert s["action"] == "CHECK_AND_BE"
+    assert _p("Chiudete ora a BE o quasi", at=900)["action"] == "CLOSE_ALL_SYMBOL"
 
 
 def test_selective_management_on_several_symbols_is_ignored():
