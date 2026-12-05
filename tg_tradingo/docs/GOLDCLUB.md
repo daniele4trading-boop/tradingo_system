@@ -60,9 +60,9 @@ SL 3564                                                📊setup di rimbalzo su 
 | Messaggio | Interpretazione | Azione bridge |
 |---|---|---|
 | `TP1 HIT 50 PIPS🔥`, `TP3 SFONDATO`, `Stoppati ragazzi`, `SL preso ❌` | resoconto: TP/SL sono già sul broker | nessuna |
-| `BE RAGAZZI`, `Mettete a BE`, `Stop a BE`, `TP2 HIT … BE ragazzi` | istruzione a tutti | `BREAK_EVEN_PRICE` (`be_price` = entry del setup, solo sul simbolo del setup: `CHECK_AND_BE` nell'EA tocca tutti i simboli del magic) |
+| `BE RAGAZZI`, `Mettete a BE`, `Stop a BE`, `TP2 HIT … BE ragazzi` | istruzione a tutti | `CHECK_AND_BE` con `be_price` = entry e `be_symbol_only` (EA 2.40: BE solo sul simbolo del setup, mai uno stop peggiore di quello attuale) |
 | `Be per chi vuole`, `chi vuole può mettere a BE`, `chi non vuole rischiare …`, `consigliamo … di mettere a BE`, `… se avete trade aperti` | facoltativo / consiglio | nessuna (`OPTIONAL`) |
-| `TP1 raggiunto, spostiamo lo stop loss al prezzo di ingresso oppure chiusura totale se soddisfatti` (forex, in reply) | BE obbligatorio, chiusura facoltativa | `BREAK_EVEN_PRICE` sul simbolo del reply |
+| `TP1 raggiunto, spostiamo lo stop loss al prezzo di ingresso oppure chiusura totale se soddisfatti` (forex, in reply) | BE obbligatorio, chiusura facoltativa | `CHECK_AND_BE` sul simbolo del reply |
 | `CHIUDETE TUTTO`, `chiudete ora a be o quasi`, `chiudere ora a metà stop`, `chiudete adesso per chi non ha chiuso prima a TP1` | chiusura di quanto resta | `CLOSE_ALL_SYMBOL` |
 | `Chi vuole può chiudere`, `per chi vuole portare a casa profit può chiudere` | facoltativo | nessuna |
 | `USDJPY e USDCAD chiusura totale se siete ancora dentro` | chiusura su due simboli | nessuna (`MULTI_SYMBOL`, vedi domande) |
@@ -76,17 +76,25 @@ l'EDIT di un setup già eseguito resta un `UPDATE_OPEN` anche dopo un riavvio de
 pubblica spesso un nuovo setup sullo stesso simbolo mentre il precedente è ancora aperto a BE, e
 senza stack l'EA modificherebbe SL/TP delle posizioni vecchie.
 
-## Lotto proposto (demo Vantage)
+## Lotti per conto
 
-0.01 per gamba (`fixed_lot_per_tp`): oro 3 × 0.01, rischio ~35-40 $ a setup con SL 11-13 $;
-forex 2 × 0.01, ~2-5 $. L'EA non ha un `InpLotGoldClub`: vale il lotto del JSON per
-`InpLotMultiplier` del preset.
+Stesso EA (2.40) su tutti i terminali; per conto cambiano solo `InpChannels` e `InpLotGoldClub`
+(lotto per gamba, o per segnale con `InpLotPerSignal=true`). Con `InpLotGoldClub=0` vale il lotto
+del bridge (`fixed_lot_per_tp` 0.01).
+
+| Conto | Preset | `InpChannels` | `InpLotGoldClub` |
+|---|---|---|---|
+| Vantage demo (24988286) | `TG_TradinGo_Vantage_Demo.set` | + `goldclub` | 0.10 (oro 3 × 0.10, SL 11-13 $ ≈ 330-390 $ a setup) |
+| FPG reale (da aprire) | `TG_TradinGo_FPG_Reale_GOLDCLUB.set` | `goldclub` | 0.01 (≈ 35-40 $ a setup) |
+| Axi, Agorà, altri | invariati | senza `goldclub` | 0 |
 
 ## Deploy (solo dopo ok di Daniele)
 
 1. Copiare `tradingo_bridge.py` in `C:\TG_TradinGo\` e aggiungere il blocco `CH_GOLDCLUB` di
    `tradingo_config.example.json` in `C:\TG_TradinGo\tradingo_config.json`.
 2. Riavviare il bridge (~10 s).
-3. EA Vantage: aggiungere `goldclub` a `InpChannels`. Nessuna modifica all'EA (2.39).
+3. EA 2.40 (`mql5/TG_TradinGoEA.mq5`) compilato e installato uguale su tutti i terminali; su
+   Vantage `InpChannels` + `goldclub` e `InpLotGoldClub` dal preset. Gli altri conti non cambiano
+   comportamento (input nuovi a 0 / canale non selezionato).
 4. FPG: quando il conto esiste, sostituire `<FPG_DATA_DIR>`, `enabled=true`, EA con
    `InpChannels=goldclub`.

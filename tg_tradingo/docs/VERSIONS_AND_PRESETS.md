@@ -24,7 +24,7 @@ Bridge ed EA MT5 si muovono insieme sul contratto JSON ([`EA_SPEC.md`](EA_SPEC.m
 L’EA MT4 è un consumer aggiuntivo dello stesso JSON (nessun secondo parser).
 Setup Contabo T4Trade + predisposizione path iFunds: [`MT4_T4TRADE_SETUP.md`](MT4_T4TRADE_SETUP.md).
 
-**2.40 (bridge, EA invariato 2.39):** canale `CH_GOLDCLUB` (GOLD CLUB ITALY VIP, parser `gold_club`, magic 20000, `signal_ch_goldclub.json`): setup oro/forex, correzioni e BE/chiusure in [`GOLDCLUB.md`](GOLDCLUB.md). Demo Vantage: `InpChannels` + `goldclub`; istanza `Gamehosting_FPG_MT5` predisposta disabilitata.
+**2.40 / MT5 2.40:** canale `CH_GOLDCLUB` (GOLD CLUB ITALY VIP, parser `gold_club`, magic 20000, `signal_ch_goldclub.json`): setup oro/forex, correzioni e BE/chiusure in [`GOLDCLUB.md`](GOLDCLUB.md). EA: `InpLotGoldClub`, tag `InpTagGoldClub=GC` (riconosciuto da kill switch/DD guard), `CHECK_AND_BE` con `be_symbol_only` limitato al simbolo. Preset Vantage: `InpChannels` + `goldclub`, `InpLotGoldClub=0.10`; nuovo `TG_TradinGo_FPG_Reale_GOLDCLUB.set` (0.01). Istanza bridge `Gamehosting_FPG_MT5` predisposta disabilitata.
 
 **MT5 2.36 (Sertorio live su Vantage):** canale `sertorio` (`signal_ch_sertorio.json`, tag `SZ`, `InpLotSertorio`, `InpDdFloatSertorio`). I segnali li scrive `tools/sertorio_shadow.py` al tocco delle zone (`setups.shadow=false`, `live_instances=["Vantage"]`), non il bridge. Preset Vantage: `InpChannels` + `sertorio`, `InpLotSertorio=0.20`.
 
@@ -259,13 +259,14 @@ Tutti in `tg_tradingo/mql5/presets/`, si caricano da `Inputs → Load` sul chart
 
 | Preset | Conto | Guard DD | Sizing serbatoio | Canali | Note |
 |---|---|---|---|---|---|
-| `TG_TradinGo_Vantage_Demo.set` | Vantage demo (Gamehosting) | off | off | gold, forex, stark, ivan, ivanbtc | conto "misura i canali": riceve tutti i canali attivi, nessun guard altera i risultati. ORO VIP dismesso (10/2026) |
+| `TG_TradinGo_Vantage_Demo.set` | Vantage demo (Gamehosting) | off | off | gold, forex, stark, ivan, ivanbtc, hybridgold, hybridfx, sertorio, goldclub | conto "misura i canali": riceve tutti i canali attivi, nessun guard altera i risultati. ORO VIP dismesso (10/2026) |
 | `TG_TradinGo_Ultima_iFunds_Demo.set` | Ultima demo (Gamehosting) | 6%, start 10.000 → floor 9.400 | on, cap 0,05 | ivan, stark | prova delle regole iFunds; `InpMagicOffset=0` per non perdere le posizioni già aperte |
 | `TG_TradinGo_Agora_50k_Prop.set` | Agorà Funds 50k Mixed (terminale Ultima, BlueChipBroker-Server) | giornaliero 4%: blocco 3%, chiusura 3,5%; massimo 6% trailing: blocco 3%, chiusura 4,2% | off | ivan 0.01 | suffisso `.ago`; TITANY sullo stesso conto (l'equity lo include, i guard chiudono solo posizioni TG) |
 | `TG_TradinGo_iFunds_10k_dd6.set` | iFunds 10k reale | 6%, start 10.000 → floor 9.400 | on, cap 0,05 | ivan, stark | `InpMagicOffset=500000` |
 | `TG_TradinGo_iFunds_50k_dd6.set` | iFunds 50k reale | 6%, start 50.000 → floor 47.000 | on, cap 0,25 | ivan, stark | scalata dopo il 10k |
 | `TG_TradinGo_Reale_Personale.set` | conti reali personali | 10%, equity catturata al primo attach | off | ivan, stark (da scegliere) | template: lotti, suffisso simbolo e % vanno adattati al broker |
 | `TG_TradinGo_Moneta_10k.set` | Moneta Funded 10k | off | off | ivan, stark | storico: piano abbandonato, lotti fissi 0,02/0,01 |
+| `TG_TradinGo_FPG_Reale_GOLDCLUB.set` | FPG reale (Gamehosting, da aprire) | off | off | goldclub 0.01 | suffisso simbolo da impostare |
 | `TG_TradinGo_Gamehosting_Demo.set` | demo su VPS amico | off | off | tutti e 5 | usa la junction `MQL5\Files\tradingo` |
 
 Preset MT4 in `tg_tradingo/mql4/presets/`:
