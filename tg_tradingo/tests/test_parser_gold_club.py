@@ -191,6 +191,15 @@ def test_selective_close_uses_ivan_logic():
     assert _p("CHIUDETE TUTTO", at=650)["action"] == "CLOSE_ALL_SYMBOL"
     s = _valid(_p("Mettiamo a BE le entrate più brutte", at=700))
     assert (s["action"], s["scope"]) == ("CHECK_AND_BE", "WORST")
+    s = _valid(_p("chiudiamo la re-entry", at=750))
+    assert (s["action"], s["keep"]) == ("CLOSE_SELECTIVE", "ALL_BUT_NEWEST")
+
+
+def test_selective_management_on_several_symbols_is_ignored():
+    _p("USDJPY SELL 160.959 \n\nTP1 160.661 \nTP2 160.463 \n\nSL 161.100", msg_id=816)
+    _p("USDCAD BUY 1.42704 \n\nTP1 1.42944 \nTP2 1.43184 \n\nSL 1.42464", at=60, msg_id=831)
+    assert _p("USDJPY e USDCAD chiudete le entry peggiori", at=600) is None
+    assert _p("USDJPY e USDCAD mettiamo a BE le entrate più brutte", at=650) is None
 
 
 def test_reply_to_unknown_or_rejected_setup_never_targets_last_trade():

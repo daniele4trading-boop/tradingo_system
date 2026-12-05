@@ -3719,8 +3719,9 @@ def _parser_gold_club(text: str, ch: dict, reply_to: int | None, msg_id: int | N
     wants_be = sl_to_entry or (
         bool(_GC_BE_RE.search(upper)) and not _GC_BE_DESCRIPTIVE_RE.search(upper)
     )
+    keep = match_selective_close_intent(upper)
     wants_close = (
-        bool(_GC_CLOSE_RE.search(upper))
+        (bool(_GC_CLOSE_RE.search(upper)) or keep is not None)
         and not optional
         and not _GC_CLOSE_NOT_OPERATIVE_RE.search(upper)
     )
@@ -3753,8 +3754,10 @@ def _parser_gold_club(text: str, ch: dict, reply_to: int | None, msg_id: int | N
     if wants_close and not sl_to_entry:
         # Più setup sullo stesso simbolo condividono i magic: la chiusura vale per tutti,
         # salvo qualificatori nel testo ("le peggiori", "la re-entry") come per Ivan.
-        keep = match_selective_close_intent(upper)
-        if keep is not None and len(targets) == 1:
+        if keep is not None:
+            if len(targets) > 1:
+                log.warning(f"[{tag}] Chiusura selettiva su più simboli ({sym_log}), ambigua: ignorata: {raw[:60]}")
+                return None
             log.info(f"[{tag}] CLOSE_SELECTIVE keep={keep} {sym_log}: {raw[:60]}")
             return {"action": "CLOSE_SELECTIVE", "keep": keep, **base}
         log.info(f"[{tag}] CLOSE_ALL_SYMBOL {sym_log}: {raw[:60]}")
@@ -3766,6 +3769,10 @@ def _parser_gold_club(text: str, ch: dict, reply_to: int | None, msg_id: int | N
         sig["be_price"] = target["entry"]
     scope = match_selective_be_intent(upper)
     if scope is not None:
+        if len(targets) > 1:
+            # L'EA ordina le entry di tutti i simboli insieme: su più simboli lo scope è ambiguo.
+            log.warning(f"[{tag}] BE selettivo su più simboli ({sym_log}), ambiguo: ignorato: {raw[:60]}")
+            return None
         sig["scope"] = scope
     log.info(f"[{tag}] CHECK_AND_BE {sym_log} be_price={sig.get('be_price')} scope={scope}: {raw[:60]}")
     return sig
