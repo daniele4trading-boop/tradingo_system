@@ -60,17 +60,19 @@ SL 3564                                                📊setup di rimbalzo su 
 | Messaggio | Interpretazione | Azione bridge |
 |---|---|---|
 | `TP1 HIT 50 PIPS🔥`, `TP3 SFONDATO`, `Stoppati ragazzi`, `SL preso ❌` | resoconto: TP/SL sono già sul broker | nessuna |
-| `BE RAGAZZI`, `Mettete a BE`, `Stop a BE`, `TP2 HIT … BE ragazzi` | istruzione a tutti | `CHECK_AND_BE` (`be_price` = entry del setup) |
-| `Be per chi vuole`, `chi vuole può mettere a BE`, `chi non vuole rischiare …` | facoltativo | nessuna (`OPTIONAL`) |
-| `TP1 raggiunto, spostiamo lo stop loss al prezzo di ingresso oppure chiusura totale se soddisfatti` (forex, in reply) | BE obbligatorio, chiusura facoltativa | `CHECK_AND_BE` sul simbolo del reply |
+| `BE RAGAZZI`, `Mettete a BE`, `Stop a BE`, `TP2 HIT … BE ragazzi` | istruzione a tutti | `BREAK_EVEN_PRICE` (`be_price` = entry del setup, solo sul simbolo del setup: `CHECK_AND_BE` nell'EA tocca tutti i simboli del magic) |
+| `Be per chi vuole`, `chi vuole può mettere a BE`, `chi non vuole rischiare …`, `consigliamo … di mettere a BE`, `… se avete trade aperti` | facoltativo / consiglio | nessuna (`OPTIONAL`) |
+| `TP1 raggiunto, spostiamo lo stop loss al prezzo di ingresso oppure chiusura totale se soddisfatti` (forex, in reply) | BE obbligatorio, chiusura facoltativa | `BREAK_EVEN_PRICE` sul simbolo del reply |
 | `CHIUDETE TUTTO`, `chiudete ora a be o quasi`, `chiudere ora a metà stop`, `chiudete adesso per chi non ha chiuso prima a TP1` | chiusura di quanto resta | `CLOSE_ALL_SYMBOL` |
 | `Chi vuole può chiudere`, `per chi vuole portare a casa profit può chiudere` | facoltativo | nessuna |
 | `USDJPY e USDCAD chiusura totale se siete ancora dentro` | chiusura su due simboli | nessuna (`MULTI_SYMBOL`, vedi domande) |
 | News (`FOMC`, `NFP`, `CPI`: "valutate se chiudere", "size ridotte") | avviso | nessuna |
 | `Ragazzi prezzo quasi a BE`, `siamo ancora sul BE` | descrittivo | nessuna |
 
-BE e chiusure si applicano al setup in reply o, senza reply, all'ultimo setup del simbolo citato
-(o all'ultimo in assoluto) delle ultime 12 ore. Ogni nuovo setup ha `allow_stack=true`: il canale
+BE e chiusure si applicano al setup in reply (reply a un setup scartato o sconosciuto: nessuna
+azione) o, senza reply, all'ultimo setup del simbolo citato (o all'ultimo in assoluto) delle
+ultime 12 ore. I setup aperti sono salvati in `state/bridge_state.json` (`gc_trades`, 24 h), così
+l'EDIT di un setup già eseguito resta un `UPDATE_OPEN` anche dopo un riavvio del bridge. Ogni nuovo setup ha `allow_stack=true`: il canale
 pubblica spesso un nuovo setup sullo stesso simbolo mentre il precedente è ancora aperto a BE, e
 senza stack l'EA modificherebbe SL/TP delle posizioni vecchie.
 

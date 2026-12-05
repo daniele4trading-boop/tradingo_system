@@ -766,6 +766,8 @@ class BridgeState:
         # dallo stato oro del canale VIP. ivan_btc_last_symbol = ultimo setup emesso.
         self.ivan_btc_trades: dict[str, dict] = {}
         self.ivan_btc_last_symbol: str | None = None
+        # GOLD CLUB: setup aperti "CH_GOLDCLUB|<message_id>" -> livelli (EDIT dopo restart)
+        self.gc_trades: dict[str, dict] = {}
         self.oro_pending_dir: str | None = None
         self.oro_pending_entry: float | None = None
         self.oro_pending_range: list[float] | None = None
@@ -799,6 +801,10 @@ class BridgeState:
             } if isinstance(btc, dict) else {}
             last_sym = data.get("ivan_btc_last_symbol")
             self.ivan_btc_last_symbol = last_sym if isinstance(last_sym, str) else None
+            gct = data.get("gc_trades")
+            self.gc_trades = {
+                str(k): v for k, v in gct.items() if isinstance(v, dict)
+            } if isinstance(gct, dict) else {}
             oro_p = data.get("oro_pending", {})
             self.oro_pending_dir = oro_p.get("direction")
             self.oro_pending_entry = oro_p.get("entry")
@@ -839,6 +845,7 @@ class BridgeState:
             "ivan_last_trade": self.ivan_last_trade,
             "ivan_btc_trades": self.ivan_btc_trades,
             "ivan_btc_last_symbol": self.ivan_btc_last_symbol,
+            "gc_trades": self.gc_trades,
             "oro_pending": {
                 "direction": self.oro_pending_dir,
                 "entry": self.oro_pending_entry,
@@ -952,6 +959,10 @@ class BridgeState:
         self.ivan_btc_last_symbol = symbol
         self.save()
 
+    def set_gc_trades(self, trades: dict[str, dict]) -> None:
+        self.gc_trades = trades
+        self.save()
+
     def clear_ivan_btc_trade(self, symbol: str) -> None:
         self.ivan_btc_trades.pop(symbol.upper(), None)
         if self.ivan_btc_last_symbol == symbol.upper():
@@ -1041,6 +1052,8 @@ class EphemeralBridgeState(BridgeState):
         self.ivan_last_trade: dict | None = None
         self.ivan_btc_trades: dict[str, dict] = {}
         self.ivan_btc_last_symbol: str | None = None
+        # GOLD CLUB: setup aperti "CH_GOLDCLUB|<message_id>" -> livelli (EDIT dopo restart)
+        self.gc_trades: dict[str, dict] = {}
         self.oro_pending_dir: str | None = None
         self.oro_pending_entry: float | None = None
         self.oro_pending_range: list[float] | None = None

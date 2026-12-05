@@ -3292,7 +3292,7 @@ _GC_SYMBOL_WORDS = {
 _GC_OPTIONAL_RE = re.compile(
     r"PER\s+CHI\s+(?:VUOLE|VOLESSE)|\bCHI\s+VUOLE\b|\bSE\s+VOLETE\b|CHI\s+NON\s+VUOLE"
     r"|SE\s+NON\s+VOLETE|\bPU[OÒ]\s+(?:METTERE|CHIUDERE|ENTRARE)|\bVALUTATE\b"
-    r"|SE\s+SODDISFATT|\bSE\s+PREFERITE\b"
+    r"|SE\s+SODDISFATT|\bSE\s+PREFERITE\b|\bCONSIGLI\w*|\bSE\s+AVETE\b"
 )
 _GC_BE_RE = re.compile(r"(?:^|[^A-Z])(?:BE|BREAK\s*-?\s*EVEN|BREAKEVEN)(?:$|[^A-Z])")
 _GC_BE_DESCRIPTIVE_RE = re.compile(
@@ -3326,15 +3326,44 @@ GC_EDIT_OPEN_MAX_SEC = 10 * 60        # EDIT di un setup mai visto (restart): ap
 _GC_TRADES: dict[tuple[str, int], dict] = {}
 _GC_LAST: dict[str, dict] = {}
 _GC_PENDING: dict[str, dict] = {}
+_GC_HYDRATED: set[str] = set()
+GC_STATE_TTL_SEC = 24 * 3600
+_GC_STATE_KEYS = ("symbol", "direction", "entry", "sl", "tp_levels", "runner_legs", "ts")
 
 
 def gc_reset_state() -> None:
     _GC_TRADES.clear()
     _GC_LAST.clear()
     _GC_PENDING.clear()
+    _GC_HYDRATED.clear()
 
 
-def gc_forget_signal(ch: dict, msg_id: int | None) -> None:
+def _gc_hydrate(tag: str, state: BridgeState | None) -> None:
+    """Dopo un restart ricarica i setup aperti: l'EDIT di un setup già eseguito
+    resta un UPDATE_OPEN e non diventa un secondo OPEN."""
+    if state is None or tag in _GC_HYDRATED:
+        return
+    _GC_HYDRATED.add(tag)
+    for key, t in (getattr(state, "gc_trades", None) or {}).items():
+        k_tag, _, mid = key.rpartition("|")
+        if k_tag == tag and mid.isdigit() and isinstance(t.get("ts"), (int, float)):
+            _GC_TRADES.setdefault((tag, int(mid)), dict(t))
+    mine = [t for (k, _), t in _GC_TRADES.items() if k == tag]
+    if mine and tag not in _GC_LAST:
+        _GC_LAST[tag] = max(mine, key=lambda x: x["ts"])
+
+
+def _gc_persist(tag: str, state: BridgeState | None, now: float) -> None:
+    if state is None or not hasattr(state, "set_gc_trades"):
+        return
+    keep = {k: v for k, v in state.gc_trades.items() if not k.startswith(tag + "|")}
+    for (k, mid), t in _GC_TRADES.items():
+        if k == tag and now - t["ts"] <= GC_STATE_TTL_SEC:
+            keep[f"{tag}|{mid}"] = {x: t.get(x) for x in _GC_STATE_KEYS}
+    state.set_gc_trades(keep)
+
+
+def gc_forget_signal(ch: dict, msg_id: int | None, state: BridgeState | None = None) -> None:
     """OPEN scartato dalla validazione: l'EDIT correttivo deve poterlo riaprire."""
     if msg_id is None:
         return
@@ -3342,6 +3371,8 @@ def gc_forget_signal(ch: dict, msg_id: int | None) -> None:
     trade = _GC_TRADES.pop((tag, int(msg_id)), None)
     if trade is not None and _GC_LAST.get(tag) is trade:
         _GC_LAST.pop(tag, None)
+    if trade is not None:
+        _gc_persist(tag, state, time.time())
 
 
 def _gc_symbol(token: str) -> str | None:
@@ -3436,9 +3467,8 @@ def _gc_mentioned_symbols(upper: str) -> list[str]:
 def _gc_target(tag: str, reply_to: int | None, symbol: str | None, now: float,
                max_age: float) -> dict | None:
     if reply_to is not None:
-        t = _GC_TRADES.get((tag, int(reply_to)))
-        if t:
-            return t
+        # Reply a un setup scartato o sconosciuto: mai ripiegare su un altro trade.
+        return _GC_TRADES.get((tag, int(reply_to)))
     if symbol is not None:
         cands = [t for (k, _), t in _GC_TRADES.items() if k == tag and t["symbol"] == symbol]
         t = max(cands, key=lambda x: x["ts"], default=None)
@@ -3540,11 +3570,21 @@ def parser_gold_club(text: str, ch: dict, state: BridgeState | None = None,
                      reply_to: int | None = None, msg_id: int | None = None,
                      is_edit: bool = False, msg_ts: float | None = None,
                      now: float | None = None) -> dict | None:
+    tag = ch.get("id", "CH_GOLDCLUB")
+    now = time.time() if now is None else now
+    _gc_hydrate(tag, state)
+    sig = _parser_gold_club(text, ch, reply_to, msg_id, is_edit, msg_ts, now)
+    if sig is not None:
+        _gc_persist(tag, state, now)
+    return sig
+
+
+def _parser_gold_club(text: str, ch: dict, reply_to: int | None, msg_id: int | None,
+                      is_edit: bool, msg_ts: float | None, now: float) -> dict | None:
     raw = (text or "").strip()
     if not raw:
         return None
     tag = ch.get("id", "CH_GOLDCLUB")
-    now = time.time() if now is None else now
     msg_ts = now if msg_ts is None else msg_ts
     upper = fold_accents(strip_md(raw).upper()).replace("—", "-")
 
@@ -3598,17 +3638,23 @@ def parser_gold_club(text: str, ch: dict, state: BridgeState | None = None,
     if len(upper) > 400:
         return None
 
-    numbered, plain, runner, sl = _gc_levels(upper, "XAUUSD")
+    pending = _GC_PENDING.get(tag)
+    if pending and now - pending["ts"] > GC_PENDING_MAX_SEC:
+        _GC_PENDING.pop(tag, None)
+        pending = None
+    sym_hint = _gc_mentioned_symbol(upper)
+    reply_trade = _GC_TRADES.get((tag, int(reply_to))) if reply_to is not None else None
+    probe = (
+        (pending or {}).get("symbol") or (reply_trade or {}).get("symbol") or sym_hint
+        or (_GC_LAST.get(tag) or {}).get("symbol") or "XAUUSD"
+    )
+    numbered, plain, runner, sl = _gc_levels(upper, probe)
     m_entry = _GC_ENTRY_FIX_RE.search(upper)
     m_final = _GC_FINAL_TARGET_RE.search(upper)
     has_levels = bool(numbered or plain or sl is not None or m_final)
     is_result = bool(re.search(r"\bHIT\b|RAGGIUNT|SFONDAT|PRES[OA]\b|STOPPAT|SFIORAT", upper))
 
     # 2) Setup spezzato / errore di ingresso su messaggi successivi.
-    pending = _GC_PENDING.get(tag)
-    if pending and now - pending["ts"] > GC_PENDING_MAX_SEC:
-        _GC_PENDING.pop(tag, None)
-        pending = None
     bare_px = bool(re.fullmatch(r"\W*(" + _GC_PX + r")\W*", upper))
     if pending and not is_result and (has_levels or m_entry or bare_px):
         sym = pending["symbol"]
@@ -3633,8 +3679,6 @@ def parser_gold_club(text: str, ch: dict, state: BridgeState | None = None,
         if sig is None:
             log.info(f"[{tag}] Setup {pending['symbol']} ancora incompleto/incoerente, attendo: {raw[:60]}")
         return sig
-
-    sym_hint = _gc_mentioned_symbol(upper)
 
     # 3) Correzioni di un setup aperto: "Editato Tp1 3971 Tp2 3967", "SL 4004 editato",
     #    "Errore di battitura tp3 3589", "modifichiamo il target finale al prezzo di 159.955".
@@ -3688,8 +3732,10 @@ def parser_gold_club(text: str, ch: dict, state: BridgeState | None = None,
     if wants_close and not sl_to_entry:
         log.info(f"[{tag}] CLOSE_ALL_SYMBOL {target['symbol']}: {raw[:60]}")
         return {"action": "CLOSE_ALL_SYMBOL", **base}
-    log.info(f"[{tag}] CHECK_AND_BE {target['symbol']}: {raw[:60]}")
-    return {"action": "CHECK_AND_BE", "tp_index": 1, "be_price": target["entry"], **base}
+    # BREAK_EVEN_PRICE e non CHECK_AND_BE: l'EA applica CHECK_AND_BE a tutte le
+    # posizioni del magic (anche agli altri simboli del canale), questo solo al simbolo.
+    log.info(f"[{tag}] BREAK_EVEN_PRICE {target['symbol']} @ {target['entry']}: {raw[:60]}")
+    return {"action": "BREAK_EVEN_PRICE", "be_price": target["entry"], **base}
 
 
 def update_levels_safe(ch_cfg: dict, text: str) -> None:
@@ -4143,7 +4189,7 @@ async def run_bridge():
                       and not signal.get("levels_only")):
                     hybrid_forget_signal(ch_cfg, message_id)
                 elif (ch_cfg["parser"] == "gold_club" and signal.get("action") == "OPEN"):
-                    gc_forget_signal(ch_cfg, message_id)
+                    gc_forget_signal(ch_cfg, message_id, bridge_state)
             else:
                 outcome = "IGNORED_PATTERN" if matched_ignore else "UNPARSED"
                 append_bridge_event(CONFIG, {

@@ -4,7 +4,7 @@ Generato da `tools/goldclub_replay.py` su `docs/fixtures/goldclub_history.jsonl`
 
 | Esito | Azione / motivo | N |
 |---|---|---|
-| EMESSO | CHECK_AND_BE | 5 |
+| EMESSO | BREAK_EVEN_PRICE | 5 |
 | EMESSO | OPEN | 24 |
 | IGNORATO | ENTRY_FIX_AFTER_OPEN | 1 |
 | IGNORATO | INFO | 43 |
@@ -68,7 +68,7 @@ Generato da `tools/goldclub_replay.py` su `docs/fixtures/goldclub_history.jsonl`
 | 789 | 2026-12-02 08:44 |  | IGNORATO | MEDIA_ONLY |  |
 | 790 | 2026-12-02 09:01 | USDCHF BUY 0.84823 /  / TP1 0.85021 / TP2 0.85219 /  / SL 0.84625 /  / 📊setup di rimbalzo  | EMESSO | OPEN | BUY USDCHF @0.84823 TP=[0.85021, 0.85219] SL=0.84625 2x0.01 |
 | 791 | 2026-12-02 09:02 | seguiranno aggiornamenti ⏳ | IGNORATO | INFO |  |
-| 792 | 2026-12-02 09:50 | USDJPY  / TP1 raggiunto /  / spostiamo lo stop loss al prezzo di ingresso oppure chiusura  | EMESSO | CHECK_AND_BE | USDJPY |
+| 792 | 2026-12-02 09:50 | USDJPY  / TP1 raggiunto /  / spostiamo lo stop loss al prezzo di ingresso oppure chiusura  | EMESSO | BREAK_EVEN_PRICE | USDJPY |
 | 793 | 2026-12-02 10:19 | running ⏳ /  / lasciamo lavorare il mercato e seguiamo gli sviluppi 💪🏻 | IGNORATO | INFO |  |
 | 794 | 2026-12-02 10:28 | TP1 HIT XAUUSD 50 PIPS🔥🔥 | IGNORATO | RESULT_TP |  |
 | 795 | 2026-12-02 10:35 | TP2 HIT XAUUSD 100PIPS🔥🔥💰💰 | IGNORATO | RESULT_TP |  |
@@ -83,7 +83,7 @@ Generato da `tools/goldclub_replay.py` su `docs/fixtures/goldclub_history.jsonl`
 | 805 | 2026-12-02 13:36 | 15 min | IGNORATO | INFO |  |
 | 806 | 2026-12-02 13:36 | Tp3 | IGNORATO | INFO |  |
 | 807 | 2026-12-02 13:36 | 💪🏽 | IGNORATO | INFO |  |
-| 808 | 2026-12-02 14:01 | USDCHF / TP1 raggiunto /  / spostiamo stop loss al prezzo di entrata oppure chiusura total | EMESSO | CHECK_AND_BE | USDCHF |
+| 808 | 2026-12-02 14:01 | USDCHF / TP1 raggiunto /  / spostiamo stop loss al prezzo di entrata oppure chiusura total | EMESSO | BREAK_EVEN_PRICE | USDCHF |
 | 809 | 2026-12-02 14:58 | XAUUSD BUY NOW 3659 /  / TP1 3664 / TP2 3669 / TP3 3675 /  / SL 3647 | EMESSO | OPEN | BUY XAUUSD @3659.0 TP=[3664.0, 3669.0, 3675.0] SL=3647.0 3x0.01 |
 | 810 | 2026-12-02 15:24 | Stoppati ragazzi | IGNORATO | RESULT_SL |  |
 | 811 | 2026-12-02 15:24 | Vediamo se a breve troviamo qualcos altro 💪🏽💪🏽 | IGNORATO | INFO |  |
@@ -100,7 +100,7 @@ Generato da `tools/goldclub_replay.py` su `docs/fixtures/goldclub_history.jsonl`
 | 822 | 2026-12-03 09:49 | XAUUSD BUY NOW 3676 /  / TP1 3681 / TP2 3686 / TP3 3693 /  / SL 3665 | EMESSO | OPEN | BUY XAUUSD @3676.0 TP=[3681.0, 3686.0, 3693.0] SL=3665.0 3x0.01 |
 | 823 | 2026-12-03 09:52 | TP1 HIT 50 PIPS🔥🔥🔥 | IGNORATO | RESULT_TP |  |
 | 824 | 2026-12-03 09:54 | TP2 HIT 100 PIPS🔥📈📈📈📈 | IGNORATO | RESULT_TP |  |
-| 825 | 2026-12-03 09:54 | Be ragazzi | EMESSO | CHECK_AND_BE | XAUUSD |
+| 825 | 2026-12-03 09:54 | Be ragazzi | EMESSO | BREAK_EVEN_PRICE | XAUUSD |
 | 826 | 2026-12-03 09:55 | Neanche 5 min | IGNORATO | INFO |  |
 | 827 | 2026-12-03 09:58 | SFONDATO TP3 170 PIPS🔥🔥🔥 | IGNORATO | RESULT_TP |  |
 | 828 | 2026-12-03 10:01 | SL preso ❌ | IGNORATO | RESULT_SL |  |
@@ -117,11 +117,11 @@ Generato da `tools/goldclub_replay.py` su `docs/fixtures/goldclub_history.jsonl`
 | 839 | 2026-12-03 14:04 | Forse ad alcuni di voi ha chiuso davvero per un nulla | IGNORATO | INFO |  |
 | 840 | 2026-12-03 14:04 | Peccato | IGNORATO | INFO |  |
 | 841 | 2026-12-03 14:10 | TP2 HIT 100 pips🔥🔥 a chi non gli ha chiuso | IGNORATO | RESULT_TP |  |
-| 842 | 2026-12-03 14:11 | BE RAGAZZI 🚨🚨 | EMESSO | CHECK_AND_BE | XAUUSD |
+| 842 | 2026-12-03 14:11 | BE RAGAZZI 🚨🚨 | EMESSO | BREAK_EVEN_PRICE | XAUUSD |
 | 843 | 2026-12-03 14:49 | XAUUSD BUY NOW 3756 /  / TP1 3761 / TP2 3766 / TP3 3771 /  / SL 3745 | EMESSO | OPEN | BUY XAUUSD @3756.0 TP=[3761.0, 3766.0, 3771.0] SL=3745.0 3x0.01 |
 | 844 | 2026-12-03 14:50 | TP1 HIT 50 PIPS IN 2 min🔥🔥🔥 | IGNORATO | RESULT_TP |  |
 | 845 | 2026-12-03 14:53 | TP2 HIT 100 PIPS🔥🔥🔥 | IGNORATO | RESULT_TP |  |
-| 846 | 2026-12-03 14:53 | Be ragazzi | EMESSO | CHECK_AND_BE | XAUUSD |
+| 846 | 2026-12-03 14:53 | Be ragazzi | EMESSO | BREAK_EVEN_PRICE | XAUUSD |
 | 847 | 2026-12-03 15:19 | USDJPY e USDCAD / chiusura totale se siete ancora dentro  /  / mercati forex completamente | IGNORATO | MULTI_SYMBOL |  |
 | 848 | 2026-12-04 08:30 | buongiorno a tutti, mercati forex fermi in attesa di NFP di oggi pomeriggio ,dati sul mond | IGNORATO | INFO |  |
 | 849 | 2026-12-04 10:37 | EURUSD SELL 1.08001 /  / SL 1.08187 / TP 1.07599 /  / 📊setup di continuazione | EMESSO | OPEN | SELL EURUSD @1.08001 TP=[1.07599] SL=1.08187 1x0.01 |

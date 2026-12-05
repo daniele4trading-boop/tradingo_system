@@ -133,15 +133,18 @@ def test_correction_messages():
 
 def test_management_be_and_close():
     _p(GOLD_716, msg_id=716)
-    assert _p("BE RAGAZZI 🚨🚨", at=600)["action"] == "CHECK_AND_BE"
-    assert _p("TP2 HIT💸💰🔥 BE RAGAZZI 🚨", at=600)["action"] == "CHECK_AND_BE"
-    assert _p("Mettete a BE🔥🚨", at=600)["be_price"] == 3575
+    assert _p("BE RAGAZZI 🚨🚨", at=600)["action"] == "BREAK_EVEN_PRICE"
+    assert _p("TP2 HIT💸💰🔥 BE RAGAZZI 🚨", at=600)["action"] == "BREAK_EVEN_PRICE"
+    s = _valid(_p("Mettete a BE🔥🚨", at=600))
+    assert (s["symbol"], s["be_price"]) == ("XAUUSD", 3575)
     for t in ("Be per chi vuole 🚨", "Chi vuole può mettere a BE🚨", "TP2 HIT🔥🔥 BE PER CHI VUOLE",
               "Chi non vuole rischiare può mettere e BE🔥🚨", "Ragazzi prezzo quasi a BE",
               "Chi vuole può chiudere", "CHI NON VUOLE RISCHIARE CHIUDA ORA🚨🚨",
               "TP1 HIT 50 PIPS🔥🔥🔥", "Stoppati ragazzi", "SL preso ❌",
               "Chiudiamo comunque abbondantemente in profitto dopo \n I 600 pips🔥💪🏽",
-              "Buongiorno ragazzi 💪🏽", "A breve altro setup💪🏽"):
+              "Buongiorno ragazzi 💪🏽", "A breve altro setup💪🏽",
+              "A breve news ad alto impatto , consigliamo a chi non l ha fatto di mettere a BE 🚨🚨",
+              "Se non volete rischiare mettete a be se avete trade aperti"):
         assert _p(t, at=700) is None, t
     assert _p("CHIUDETE TUTTO 🚨💰🔥", at=800)["action"] == "CLOSE_ALL_SYMBOL"
     assert _p("Ragazzi chiudete adesso per chi non ha chiuso prima a TP1 🚨", at=800)["action"] == "CLOSE_ALL_SYMBOL"
@@ -155,10 +158,40 @@ def test_forex_reply_management():
     _p("XAUUSD BUY NOW 3624 \n\nTP1 3629 \nTP2 3634 \nTP3 3641 \n\nSL 3613", at=60, msg_id=788)
     s = _p("USDJPY \nTP1 raggiunto \n\nspostiamo lo stop loss al prezzo di ingresso oppure chiusura "
            "totale della posizione se soddisfatti del profitto generato ✅", at=600, reply_to=786)
-    assert (s["action"], s["symbol"], s["be_price"]) == ("CHECK_AND_BE", "USDJPY", 160.932)
+    assert (s["action"], s["symbol"], s["be_price"]) == ("BREAK_EVEN_PRICE", "USDJPY", 160.932)
     assert _p("Per chi vuole su xau può mettere a BE🚨", at=700) is None
     assert _p("USDJPY e USDCAD \nchiusura totale se siete ancora dentro \n\nmercati forex completamente fermi",
               at=800) is None
+
+
+def test_reply_to_unknown_or_rejected_setup_never_targets_last_trade():
+    _p(GOLD_716, msg_id=716)
+    assert _p("USDJPY SELL 160.859 \n\nTP1 160.661 \nTP2 160.463 \n\nSL 160.859", at=60, msg_id=816) is None
+    assert _p("Be ragazzi", at=600, reply_to=816) is None
+    assert _p("CHIUDETE TUTTO", at=600, reply_to=816) is None
+    assert _p("Editato \nTp1 3581", at=600, reply_to=999) is None
+    assert _p("Be ragazzi", at=600, reply_to=716)["symbol"] == "XAUUSD"
+
+
+def test_forex_correction_uses_target_symbol_prices():
+    _p(GOLD_716, msg_id=716)
+    _p("USDJPY BUY 160.932 \n\nTP1 161.205 \nTP2 161.481 \n\nSL 160.657", at=60, msg_id=786)
+    s = _p("SL 160.700 editato", at=120, reply_to=786)
+    assert (s["action"], s["symbol"], s["sl"]) == ("UPDATE_OPEN", "USDJPY", 160.7)
+    s = _p("USDJPY SL 160.750 editato", at=180)
+    assert (s["symbol"], s["sl"]) == ("USDJPY", 160.75)
+
+
+def test_open_setups_survive_restart(bridge_state):
+    t = "XAUUSD SELL NOW 3989\n\nTP1 3984\nTP2 3979\nTP3 3972\n\nSL 4002"
+    assert tb.parser_gold_club(t, CH, bridge_state, msg_id=357, msg_ts=T0, now=T0)["action"] == "OPEN"
+    tb.gc_reset_state()                      # restart del bridge
+    reloaded = type(bridge_state)(bridge_state.state_file)
+    s = tb.parser_gold_club(t.replace("4002", "4004"), CH, reloaded, msg_id=357,
+                            is_edit=True, msg_ts=T0, now=T0 + 120)
+    assert (s["action"], s["sl"]) == ("UPDATE_OPEN", 4004)
+    tb.gc_forget_signal(CH, 357, reloaded)
+    assert "CH_GOLDCLUB|357" not in type(bridge_state)(bridge_state.state_file).gc_trades
 
 
 def test_replay_full_history_is_consistent():
